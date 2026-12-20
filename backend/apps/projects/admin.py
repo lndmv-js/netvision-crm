@@ -11,8 +11,13 @@ from .models import Project, SystemType
 
 @admin.register(SystemType)
 class SystemTypeAdmin(admin.ModelAdmin):
+    """Справочник систем в меню не показывается: системы выбираются в карточке объекта."""
+
     list_display = ["name", "short_name", "code", "sort_order"]
     list_editable = ["sort_order"]
+
+    def get_model_perms(self, request):
+        return {}
 
 
 def estimate_link(project):

@@ -50,6 +50,12 @@ class AdminFlowTests(TestCase):
             with self.subTest(name=name):
                 self.assertEqual(self.client.get(reverse(name, args=args)).status_code, 200)
 
+    def test_menu_has_no_separate_estimates_or_systems(self):
+        index = self.client.get(reverse("admin:index")).content.decode()
+        self.assertIn(reverse("admin:projects_project_changelist"), index)
+        self.assertNotIn(reverse("admin:projects_systemtype_changelist"), index)
+        self.assertNotIn(reverse("admin:estimates_estimate_changelist"), index)
+
     def test_new_project_opens_its_card(self):
         response = self.client.post(
             reverse("admin:projects_project_add"),
