@@ -30,3 +30,14 @@ cd backend
 Админка: http://127.0.0.1:8000/admin/ (логин локального админа в `backend/DEV_CREDENTIALS.txt`, файл не коммитится).
 
 Тесты: `.\.venv\Scripts\python manage.py test`
+
+## Демо на PythonAnywhere
+
+Сайт: https://lndmv.pythonanywhere.com/admin/ (бесплатный аккаунт `lndmv`).
+
+- Код: `/home/lndmv/netvision-crm`, секреты: `backend/.env` на сервере (не в git).
+- Обновить после `git push` — в Bash-консоли PythonAnywhere:
+  `cd ~/netvision-crm && bash deploy/pythonanywhere/update.sh lndmv.pythonanywhere.com`
+- Раз в месяц нажимать «Run until 1 month from today» на вкладке Web, иначе сайт отключат.
+- `/media/` намеренно не раздаётся: сканы чеков загружаются, но открыть их пока нельзя
+  (нужна раздача только для вошедших пользователей — отдельная задача).
