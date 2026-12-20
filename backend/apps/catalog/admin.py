@@ -1,0 +1,162 @@
+from django.contrib import admin
+from django.db.models import Count
+from django.utils.html import format_html, format_html_join
+
+from .formatting import money
+from .models import Category, MarkupTier, PriceHistory, Product, Supplier, SupplierOffer
+
+
+class MarkupTierInline(admin.TabularInline):
+    model = MarkupTier
+    extra = 1
+
+
+@admin.register(Category)
+class CategoryAdmin(admin.ModelAdmin):
+    list_display = ["name", "kind", "tiers_display", "products_count", "sort_order"]
+    list_editable = ["sort_order"]
+    list_filter = ["kind"]
+    search_fields = ["name"]
+    inlines = [MarkupTierInline]
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).annotate(_products=Count("products")).prefetch_related("markup_tiers")
+
+    @admin.display(description="ступени наценки")
+    def tiers_display(self, obj):
+        tiers = list(obj.markup_tiers.all())
+        if not tiers:
+            return "—"
+        return "; ".join(f"от {money(t.price_from)} — {t.percent.normalize():f}%" for t in tiers)
+
+    @admin.display(description="товаров", ordering="_products")
+    def products_count(self, obj):
+        return obj._products
+
+
+class SupplierOfferInline(admin.TabularInline):
+    model = SupplierOffer
+    extra = 1
+    fields = ["supplier", "supplier_sku", "supplier_name", "price", "price_updated_at", "is_active", "margin_display"]
+    readonly_fields = ["margin_display"]
+    autocomplete_fields = ["supplier"]
+
+    @admin.display(description="маржа при закупке здесь")
+    def margin_display(self, obj):
+        if not obj.pk or obj.product_id is None:
+            return "—"
+        sale = obj.product.sale_price
+        if sale is None:
+            return "—"
+        return f"{money(sale - obj.price)} сом"
+
+
+@admin.register(Product)
+class ProductAdmin(admin.ModelAdmin):
+    list_display = [
+        "name", "category", "unit", "price_mode",
+        "sale_price_display", "max_purchase_display", "margin_display", "offers_count", "is_active",
+    ]
+    list_filter = ["category__kind", "category", "price_mode", "is_test_act_device", "maintenance_group", "is_active"]
+    search_fields = ["name"]
+    autocomplete_fields = ["category"]
+    inlines = [SupplierOfferInline]
+    readonly_fields = ["price_breakdown", "created_at", "updated_at"]
+    fieldsets = [
+        (None, {"fields": ["name", "category", "unit", "is_active"]}),
+        ("Цена клиенту", {"fields": ["price_mode", "custom_markup_percent", "fixed_price", "price_breakdown"]}),
+        ("Для документов", {"fields": ["is_test_act_device", "maintenance_group"]}),
+        (None, {"fields": ["note", "created_at", "updated_at"]}),
+    ]
+
+    def get_queryset(self, request):
+        return (
+            super().get_queryset(request)
+            .select_related("category")
+            .annotate(_offers=Count("offers"))
+        )
+
+    @admin.display(description="цена клиенту")
+    def sale_price_display(self, obj):
+        return money(obj.sale_price)
+
+    @admin.display(description="закупка (макс.)")
+    def max_purchase_display(self, obj):
+        return money(obj.max_purchase_price())
+
+    @admin.display(description="маржа (мин.)")
+    def margin_display(self, obj):
+        return money(obj.sale_price_info().margin)
+
+    @admin.display(description="магазинов", ordering="_offers")
+    def offers_count(self, obj):
+        return obj._offers
+
+    @admin.display(description="расчёт цены")
+    def price_breakdown(self, obj):
+        if not obj.pk:
+            return "Сохраните товар, чтобы увидеть расчёт."
+        info = obj.sale_price_info()
+        head = format_html(
+            "<b>{} сом</b> — {}{}{}",
+            money(info.sale_price),
+            info.source,
+            format_html("; база (самая дорогая закупка): {} сом", money(info.base_purchase_price))
+            if info.base_purchase_price is not None else "",
+            format_html("; наценка {}%", info.markup_percent.normalize()) if info.markup_percent is not None else "",
+        )
+        offers = obj.offers.filter(is_active=True).select_related("supplier").order_by("price")
+        if not offers or info.sale_price is None:
+            return head
+        rows = format_html_join(
+            "",
+            "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+            (
+                (
+                    o.supplier.name,
+                    money(o.price),
+                    money(info.sale_price - o.price),
+                    f"{((info.sale_price - o.price) / o.price * 100):.1f}%" if o.price else "—",
+                )
+                for o in offers
+            ),
+        )
+        return format_html(
+            "{}<table style='margin-top:8px'><tr><th>магазин</th><th>закупка</th>"
+            "<th>маржа, сом</th><th>наценка факт.</th></tr>{}</table>",
+            head,
+            rows,
+        )
+
+
+@admin.register(Supplier)
+class SupplierAdmin(admin.ModelAdmin):
+    list_display = ["name", "phone", "address", "offers_count", "is_active"]
+    search_fields = ["name"]
+    list_filter = ["is_active"]
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).annotate(_offers=Count("offers"))
+
+    @admin.display(description="позиций в прайсе", ordering="_offers")
+    def offers_count(self, obj):
+        return obj._offers
+
+
+class PriceHistoryInline(admin.TabularInline):
+    model = PriceHistory
+    extra = 0
+    can_delete = False
+    readonly_fields = ["recorded_on", "price", "created_at"]
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(SupplierOffer)
+class SupplierOfferAdmin(admin.ModelAdmin):
+    list_display = ["product", "supplier", "supplier_sku", "price", "price_updated_at", "is_active"]
+    list_filter = ["supplier", "is_active", ("product", admin.EmptyFieldListFilter)]
+    search_fields = ["product__name", "supplier_name", "supplier_sku"]
+    autocomplete_fields = ["supplier", "product"]
+    inlines = [PriceHistoryInline]

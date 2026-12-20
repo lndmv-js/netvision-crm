@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+db.sqlite3
+backend/media/
+backend/staticfiles/
+.env
+node_modules/
+dist/
+backend/DEV_CREDENTIALS.txt
