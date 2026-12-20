@@ -4,8 +4,18 @@ from io import StringIO
 from django.core.management import call_command
 from django.test import TestCase
 
+from django.core.exceptions import ValidationError
+
 from apps.catalog.models import Category, MarkupTier, Product, Supplier, SupplierOffer
-from apps.estimates.models import Estimate, EstimateLine
+from apps.clients.models import Client
+from apps.estimates.models import Estimate, EstimateLine, LaborLine, MaterialLine
+from apps.projects.models import Project
+
+
+def new_estimate(**kwargs):
+    client, _ = Client.objects.get_or_create(name="Тестовый заказчик")
+    project = Project.objects.create(client=client, name="Объект", address="Бишкек")
+    return Estimate.objects.create(project=project, **kwargs)
 
 
 class SampleEstimateTests(TestCase):
@@ -13,7 +23,7 @@ class SampleEstimateTests(TestCase):
 
     def setUp(self):
         call_command("seed_initial", sample=True, stdout=StringIO())
-        self.estimate = Estimate.objects.get(number="260627")
+        self.estimate = Estimate.objects.get(project__number="260627")
 
     def test_totals_match_contract(self):
         self.assertEqual(self.estimate.materials_total, D("50400"))
@@ -30,17 +40,17 @@ class SampleEstimateTests(TestCase):
         before = Product.objects.count()
         call_command("seed_initial", sample=True, stdout=StringIO())
         self.assertEqual(Product.objects.count(), before)
-        self.assertEqual(Estimate.objects.filter(number="260627").count(), 1)
+        self.assertEqual(Project.objects.filter(number="260627").count(), 1)
 
 
 class PrepaymentTests(TestCase):
     def test_auto_prepayment_is_percent_rounded_up_to_thousand(self):
-        e = Estimate.objects.create()
+        e = new_estimate()
         EstimateLine.objects.create(estimate=e, name="X", quantity=1, sale_price=D("121000"))
         self.assertEqual(e.prepayment, D("85000"))  # 84 700 → 85 000
 
     def test_manual_prepayment_wins(self):
-        e = Estimate.objects.create(prepayment_manual=D("50000"))
+        e = new_estimate(prepayment_manual=D("50000"))
         EstimateLine.objects.create(estimate=e, name="X", quantity=1, sale_price=D("121000"))
         self.assertEqual(e.prepayment, D("50000"))
 
@@ -54,7 +64,7 @@ class LineSnapshotTests(TestCase):
         self.far = Supplier.objects.create(name="Далеко")
         SupplierOffer.objects.create(supplier=self.near, product=self.product, price=D("4100"))
         self.far_offer = SupplierOffer.objects.create(supplier=self.far, product=self.product, price=D("3600"))
-        self.estimate = Estimate.objects.create()
+        self.estimate = new_estimate()
 
     def test_defaults_from_catalog(self):
         line = EstimateLine.objects.create(estimate=self.estimate, product=self.product, quantity=2)
@@ -115,3 +125,35 @@ class LineSnapshotTests(TestCase):
         self.assertEqual(self.estimate.materials_margin, D("1230"))
         self.assertEqual(self.estimate.lines_without_purchase_price, 1)
         self.assertEqual(self.estimate.total, D("6930"))
+
+
+class SectionTests(TestCase):
+    def setUp(self):
+        self.estimate = new_estimate()
+        mat = Category.objects.create(name="Извещатели")
+        lab = Category.objects.create(name="Монтаж", kind=Category.Kind.LABOR)
+        self.detector = Product.objects.create(
+            name="Датчик", category=mat, price_mode=Product.PriceMode.FIXED, fixed_price=D("570")
+        )
+        self.install = Product.objects.create(
+            name="Установка", category=lab, price_mode=Product.PriceMode.FIXED, fixed_price=D("500")
+        )
+
+    def test_proxies_fix_section_and_filter(self):
+        MaterialLine.objects.create(estimate=self.estimate, product=self.detector, quantity=12)
+        LaborLine.objects.create(estimate=self.estimate, product=self.install, quantity=12)
+        self.assertEqual(MaterialLine.objects.filter(estimate=self.estimate).count(), 1)
+        self.assertEqual(LaborLine.objects.filter(estimate=self.estimate).count(), 1)
+        self.assertEqual(self.estimate.materials_total, D("6840"))
+        self.assertEqual(self.estimate.labor_total, D("6000"))
+
+    def test_work_not_allowed_in_materials(self):
+        line = MaterialLine(estimate=self.estimate, product=self.install, quantity=1)
+        with self.assertRaises(ValidationError) as ctx:
+            line.full_clean()
+        self.assertIn("product", ctx.exception.message_dict)
+
+    def test_material_not_allowed_in_labor(self):
+        line = LaborLine(estimate=self.estimate, product=self.detector, quantity=1)
+        with self.assertRaises(ValidationError):
+            line.full_clean()

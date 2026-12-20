@@ -5,7 +5,9 @@ from django.db import transaction
 
 from apps.catalog import seed_data
 from apps.catalog.models import Category, Product
-from apps.estimates.models import Estimate, EstimateLine, SystemType
+from apps.clients.models import Client
+from apps.estimates.models import Estimate, EstimateLine
+from apps.projects.models import Project, SystemType
 
 
 class Command(BaseCommand):
@@ -55,17 +57,21 @@ class Command(BaseCommand):
 
     def _sample(self):
         data = seed_data.SAMPLE_ESTIMATE
-        if Estimate.objects.filter(number=data["number"]).exists():
-            self.stdout.write(f"Смета №{data['number']} уже есть, пропускаю.")
+        if Project.objects.filter(number=data["number"]).exists():
+            self.stdout.write(f"Объект №{data['number']} уже есть, пропускаю.")
             return
-        estimate = Estimate.objects.create(
+        client, _ = Client.objects.get_or_create(name=data["client_name"])
+        project = Project.objects.create(
             number=data["number"],
             date=data["date"],
-            object_name=data["object_name"],
-            object_address=data["object_address"],
-            prepayment_manual=Decimal(data["prepayment_manual"]),
+            client=client,
+            name=data["object_name"],
+            address=data["object_address"],
         )
-        estimate.systems.set(SystemType.objects.filter(code__in=data["systems"]))
+        project.systems.set(SystemType.objects.filter(code__in=data["systems"]))
+        estimate = Estimate.objects.create(
+            project=project, date=data["date"], prepayment_manual=Decimal(data["prepayment_manual"])
+        )
         for section, product_name, qty, price, name in data["lines"]:
             EstimateLine.objects.create(
                 estimate=estimate,
@@ -76,6 +82,6 @@ class Command(BaseCommand):
                 name=name or "",
             )
         self.stdout.write(
-            f"Пример сметы №{estimate.number}: материалы {estimate.materials_total}, "
+            f"Пример: объект №{project.number}, смета — материалы {estimate.materials_total}, "
             f"работы {estimate.labor_total}, итог {estimate.total}"
         )

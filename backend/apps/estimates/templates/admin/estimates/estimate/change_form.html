@@ -1,0 +1,36 @@
+{% extends "admin/change_form.html" %}
+{% load money %}
+
+{% block extrastyle %}{{ block.super }}
+<style>
+  /* подпись-дубль названия над каждой строкой таблицы не нужна */
+  .inline-group .tabular td.original p { display: none; }
+  .inline-group .tabular tr.has_original td { padding-top: 6px; }
+</style>
+{% endblock %}
+
+{% block after_related_objects %}
+{% if original %}
+<fieldset class="module aligned">
+  <h2>Итоги</h2>
+  <table style="width:100%; max-width:520px">
+    <tr><td>Итого по материалам</td><td style="text-align:right">{{ original.materials_total|money }} сом</td></tr>
+    <tr><td>Итого по трудозатратам</td><td style="text-align:right">{{ original.labor_total|money }} сом</td></tr>
+    <tr><td><b>Общий итог</b></td><td style="text-align:right"><b>{{ original.total|money }} сом</b></td></tr>
+    <tr><td>Предоплата{% if original.prepayment_manual is None %} ({{ original.prepayment_percent|floatformat:"-2" }}%){% endif %}</td>
+        <td style="text-align:right">{{ original.prepayment|money }} сом</td></tr>
+    <tr><td>Остаток после сдачи</td><td style="text-align:right">{{ original.remainder|money }} сом</td></tr>
+  </table>
+</fieldset>
+<fieldset class="module aligned">
+  <h2>Маржа (видно только вам)</h2>
+  <table style="width:100%; max-width:520px">
+    <tr><td>Закупка материалов</td><td style="text-align:right">{{ original.purchase_total|money }} сом</td></tr>
+    <tr><td>Маржа на материалах</td><td style="text-align:right">{{ original.materials_margin|money }} сом</td></tr>
+    <tr><td>Строк без закупочной цены</td><td style="text-align:right">{{ original.lines_without_purchase_price }}</td></tr>
+  </table>
+</fieldset>
+{% else %}
+<p class="help">Итоги появятся после сохранения.</p>
+{% endif %}
+{% endblock %}

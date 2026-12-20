@@ -224,3 +224,42 @@ class PriceHistory(models.Model):
 
     def __str__(self):
         return f"{self.recorded_on}: {self.price}"
+
+
+class KindManager(models.Manager):
+    def __init__(self, kind):
+        super().__init__()
+        self.kind = kind
+
+    def get_queryset(self):
+        return super().get_queryset().filter(category__kind=self.kind)
+
+
+class Material(Product):
+    """Товары (материалы и оборудование) — отдельный раздел меню."""
+
+    objects = KindManager(Category.Kind.MATERIAL)
+
+    class Meta:
+        proxy = True
+        verbose_name = "товар"
+        verbose_name_plural = "товары"
+
+
+class Work(Product):
+    """Работы — отдельный раздел меню. Цена всегда фиксированная."""
+
+    objects = KindManager(Category.Kind.LABOR)
+
+    class Meta:
+        proxy = True
+        verbose_name = "работа"
+        verbose_name_plural = "работы"
+
+    def clean(self):
+        self.price_mode = Product.PriceMode.FIXED
+        super().clean()
+
+    def save(self, *args, **kwargs):
+        self.price_mode = Product.PriceMode.FIXED
+        super().save(*args, **kwargs)

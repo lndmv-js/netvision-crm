@@ -5,40 +5,21 @@ from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.utils import timezone
 
-from apps.catalog.models import MONEY, NON_NEGATIVE, Product, Supplier, SupplierOffer, Unit
+from apps.catalog.models import MONEY, NON_NEGATIVE, Category, Product, Supplier, SupplierOffer, Unit
 
 ZERO = Decimal("0")
 CENT = Decimal("0.01")
 PREPAYMENT_STEP = Decimal("1000")
 
 
-class SystemType(models.Model):
-    """Тип системы: АПС, ОС, видеонаблюдение, СКУД. От него зависят тексты документов."""
-
-    code = models.SlugField("код", max_length=30, unique=True)
-    name = models.CharField("название", max_length=200)
-    short_name = models.CharField("сокращение", max_length=30, blank=True)
-    sort_order = models.PositiveIntegerField("порядок", default=0)
-
-    class Meta:
-        verbose_name = "тип системы"
-        verbose_name_plural = "типы систем"
-        ordering = ["sort_order", "name"]
-
-    def __str__(self):
-        return self.short_name or self.name
-
-
 class Estimate(models.Model):
-    number = models.CharField(
-        "номер", max_length=50, blank=True, help_text="Схема нумерации будет согласована позже."
-    )
-    date = models.DateField("дата", default=timezone.localdate)
-    systems = models.ManyToManyField(SystemType, blank=True, verbose_name="системы")
-    client_name = models.CharField("заказчик", max_length=300, blank=True)
-    object_name = models.CharField("объект", max_length=300, blank=True)
-    object_address = models.CharField("адрес объекта", max_length=300, blank=True)
+    """Смета объекта: два раздела — «Материалы и оборудование» и «Трудозатраты».
+    Номер, заказчик и адрес берутся из объекта."""
 
+    project = models.OneToOneField(
+        "projects.Project", on_delete=models.CASCADE, related_name="estimate", verbose_name="объект"
+    )
+    date = models.DateField("дата сметы", default=timezone.localdate)
     prepayment_percent = models.DecimalField(
         "предоплата, % от итога",
         max_digits=5,
@@ -64,8 +45,11 @@ class Estimate(models.Model):
         ordering = ["-date", "-id"]
 
     def __str__(self):
-        parts = [p for p in (self.number and f"№{self.number}", self.object_name, self.client_name) if p]
-        return " · ".join(parts) or f"Смета #{self.pk}"
+        return f"Смета к объекту {self.project}" if self.project_id else "Смета"
+
+    @property
+    def number(self) -> str:
+        return self.project.number
 
     # --- итоги -------------------------------------------------------------
     def _lines(self, section=None):
@@ -150,7 +134,7 @@ class EstimateLine(models.Model):
         Estimate, on_delete=models.CASCADE, related_name="lines", verbose_name="смета"
     )
     section = models.CharField("раздел", max_length=20, choices=Section.choices, default=Section.MATERIALS)
-    position = models.PositiveIntegerField("№", default=0)
+    position = models.PositiveIntegerField("№", default=None, blank=True, help_text="Пусто — по порядку.")
     product = models.ForeignKey(
         Product, on_delete=models.SET_NULL, null=True, blank=True, verbose_name="товар / работа"
     )
@@ -223,6 +207,12 @@ class EstimateLine(models.Model):
             errors["name"] = "Выберите товар из каталога или впишите наименование."
         if self.sale_price is None:
             errors["sale_price"] = "Цена не определена: укажите вручную или задайте цену в каталоге."
+        if self.product_id and self.product.category.kind != SECTION_KIND[self.section]:
+            errors["product"] = (
+                "В раздел «Трудозатраты» можно добавлять только работы."
+                if self.section == self.Section.LABOR
+                else "В раздел «Материалы и оборудование» можно добавлять только товары."
+            )
         if errors:
             raise ValidationError(errors)
 
@@ -255,3 +245,58 @@ class EstimateLine(models.Model):
         if self.purchase_amount is None:
             return None
         return self.amount - self.purchase_amount
+
+
+SECTION_KIND = {
+    EstimateLine.Section.MATERIALS: Category.Kind.MATERIAL,
+    EstimateLine.Section.LABOR: Category.Kind.LABOR,
+}
+
+
+class SectionManager(models.Manager):
+    def __init__(self, section):
+        super().__init__()
+        self.section = section
+
+    def get_queryset(self):
+        return super().get_queryset().filter(section=self.section)
+
+
+class MaterialLine(EstimateLine):
+    """Строка раздела «Материалы и оборудование» (для отдельной таблицы в админке)."""
+
+    SECTION = EstimateLine.Section.MATERIALS
+    objects = SectionManager(SECTION)
+
+    class Meta:
+        proxy = True
+        verbose_name = "материал / оборудование"
+        verbose_name_plural = "1. Материалы и оборудование"
+
+    def clean(self):
+        self.section = self.SECTION
+        super().clean()
+
+    def save(self, *args, **kwargs):
+        self.section = self.SECTION
+        super().save(*args, **kwargs)
+
+
+class LaborLine(EstimateLine):
+    """Строка раздела «Трудозатраты»."""
+
+    SECTION = EstimateLine.Section.LABOR
+    objects = SectionManager(SECTION)
+
+    class Meta:
+        proxy = True
+        verbose_name = "работа"
+        verbose_name_plural = "2. Трудозатраты"
+
+    def clean(self):
+        self.section = self.SECTION
+        super().clean()
+
+    def save(self, *args, **kwargs):
+        self.section = self.SECTION
+        super().save(*args, **kwargs)

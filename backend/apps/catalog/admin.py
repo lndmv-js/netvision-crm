@@ -3,7 +3,7 @@ from django.db.models import Count
 from django.utils.html import format_html, format_html_join
 
 from .formatting import money
-from .models import Category, MarkupTier, PriceHistory, Product, Supplier, SupplierOffer
+from .models import Category, MarkupTier, Material, PriceHistory, Product, Supplier, SupplierOffer, Work
 
 
 class MarkupTierInline(admin.TabularInline):
@@ -51,15 +51,40 @@ class SupplierOfferInline(admin.TabularInline):
         return f"{money(sale - obj.price)} сом"
 
 
+# Откуда пришёл запрос автодополнения → какие позиции показывать.
+AUTOCOMPLETE_KIND = {
+    "materialline": Category.Kind.MATERIAL,
+    "laborline": Category.Kind.LABOR,
+    "purchaseline": Category.Kind.MATERIAL,
+    "supplieroffer": Category.Kind.MATERIAL,
+}
+
+
 @admin.register(Product)
 class ProductAdmin(admin.ModelAdmin):
+    """Общий список скрыт из меню (там «Товары» и «Работы»), но нужен для автодополнения в сметах."""
+
+    search_fields = ["name"]
+
+    def get_model_perms(self, request):
+        return {}
+
+    def get_search_results(self, request, queryset, search_term):
+        kind = AUTOCOMPLETE_KIND.get(request.GET.get("model_name", ""))
+        if kind:
+            queryset = queryset.filter(category__kind=kind)
+        queryset = queryset.filter(is_active=True)
+        return super().get_search_results(request, queryset, search_term)
+
+
+@admin.register(Material)
+class MaterialAdmin(admin.ModelAdmin):
     list_display = [
         "name", "category", "unit", "price_mode",
         "sale_price_display", "max_purchase_display", "margin_display", "offers_count", "is_active",
     ]
-    list_filter = ["category__kind", "category", "price_mode", "is_test_act_device", "maintenance_group", "is_active"]
+    list_filter = ["category", "price_mode", "is_test_act_device", "maintenance_group", "is_active"]
     search_fields = ["name"]
-    autocomplete_fields = ["category"]
     inlines = [SupplierOfferInline]
     readonly_fields = ["price_breakdown", "created_at", "updated_at"]
     fieldsets = [
@@ -75,6 +100,11 @@ class ProductAdmin(admin.ModelAdmin):
             .select_related("category")
             .annotate(_offers=Count("offers"))
         )
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == "category":
+            kwargs["queryset"] = Category.objects.filter(kind=Category.Kind.MATERIAL)
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
     @admin.display(description="цена клиенту")
     def sale_price_display(self, obj):
@@ -127,6 +157,33 @@ class ProductAdmin(admin.ModelAdmin):
             head,
             rows,
         )
+
+
+@admin.register(Work)
+class WorkAdmin(admin.ModelAdmin):
+    list_display = ["name", "category", "unit", "price_display", "is_active"]
+    list_filter = ["category", "is_active"]
+    search_fields = ["name"]
+    fields = ["name", "category", "unit", "fixed_price", "is_active", "note"]
+
+    def get_form(self, request, obj=None, **kwargs):
+        form = super().get_form(request, obj, **kwargs)
+        form.base_fields["fixed_price"].required = True
+        form.base_fields["fixed_price"].label = "цена, сом"
+        return form
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == "category":
+            kwargs["queryset"] = Category.objects.filter(kind=Category.Kind.LABOR)
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+    def save_model(self, request, obj, form, change):
+        obj.price_mode = Product.PriceMode.FIXED
+        super().save_model(request, obj, form, change)
+
+    @admin.display(description="цена")
+    def price_display(self, obj):
+        return f"{money(obj.fixed_price)} сом"
 
 
 @admin.register(Supplier)

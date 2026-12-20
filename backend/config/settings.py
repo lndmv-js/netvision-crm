@@ -44,6 +44,8 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "django.contrib.humanize",
+    "apps.clients",
+    "apps.projects",
     "apps.catalog",
     "apps.estimates",
     "apps.purchases",
