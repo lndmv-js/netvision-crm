@@ -13,7 +13,7 @@ from apps.projects.models import Project, SystemType
 
 from apps.catalog.formatting import money
 
-from .models import Estimate, LaborLine, MaterialLine
+from .models import SECTION_KIND, Estimate, LaborLine, MaterialLine
 
 NARROW = {
     models.CharField: {"widget": forms.TextInput(attrs={"size": 45})},
@@ -43,22 +43,29 @@ class PlainRelatedMixin:
 
 
 class EstimateAutocomplete(AutocompleteSelect):
-    """Автодополнение товара, которое передаёт номер КП: поиск покажет только товары его систем."""
+    """Автодополнение товара, которое передаёт поиску раздел таблицы (товары или работы)
+    и номер КП (только позиции его систем).
 
-    def __init__(self, *args, estimate_id=None, **kwargs):
+    Передаём явно: Django подставляет в запрос имя модели поля — для обеих таблиц
+    это общая «estimateline», по нему раздел не определить."""
+
+    def __init__(self, *args, params=None, **kwargs):
         super().__init__(*args, **kwargs)
-        self.estimate_id = estimate_id
+        self.params = {k: v for k, v in (params or {}).items() if v}
 
     def get_url(self):
         url = super().get_url()
-        return f"{url}?{urlencode({'estimate': self.estimate_id})}" if self.estimate_id else url
+        return f"{url}?{urlencode(self.params)}" if self.params else url
 
 
 class ProductBySystemMixin:
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
         if db_field.name == "product":
-            estimate_id = request.resolver_match.kwargs.get("object_id")
-            kwargs["widget"] = EstimateAutocomplete(db_field, self.admin_site, estimate_id=estimate_id)
+            params = {
+                "kind": SECTION_KIND[self.model.SECTION],
+                "estimate": request.resolver_match.kwargs.get("object_id"),
+            }
+            kwargs["widget"] = EstimateAutocomplete(db_field, self.admin_site, params=params)
         return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
 

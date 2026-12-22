@@ -165,7 +165,28 @@ class AdminFlowTests(TestCase):
     def test_estimate_page_passes_its_id_to_autocomplete(self):
         estimate = self.add_estimate([self.aps])
         page = self.client.get(reverse("admin:estimates_estimate_change", args=[estimate.pk]))
-        self.assertContains(page, f"?estimate={estimate.pk}")
+        self.assertContains(page, f"estimate={estimate.pk}")
+
+    def test_real_widgets_search_their_own_section(self):
+        """Поиск ровно с теми параметрами, что отправит выпадающий список на странице КП."""
+        import re
+        from urllib.parse import parse_qsl, urlsplit
+
+        estimate = self.add_estimate([self.aps])
+        html = self.client.get(reverse("admin:estimates_estimate_change", args=[estimate.pk])).content.decode()
+
+        def search(prefix):
+            tag = re.search(rf'<select[^>]*name="{prefix}-0-product"[^>]*>', html).group(0)
+            attrs = dict(re.findall(r'([\w-]+)="([^"]*)"', tag))
+            url = attrs["data-ajax--url"].replace("&amp;", "&")
+            params = dict(parse_qsl(urlsplit(url).query))
+            params.update(term="", app_label=attrs["data-app-label"], model_name=attrs["data-model-name"],
+                          field_name=attrs["data-field-name"])
+            results = self.client.get(urlsplit(url).path, params).json()["results"]
+            return sorted(r["text"] for r in results)
+
+        self.assertEqual(search("materialline"), ["ИП212-141", "Кабель КСВВ"])
+        self.assertEqual(search("laborline"), ["Установка датчика"])
 
     def test_work_saved_with_fixed_price(self):
         response = self.client.post(

@@ -82,7 +82,9 @@ class ProductAdmin(admin.ModelAdmin):
         return {}
 
     def get_search_results(self, request, queryset, search_term):
-        kind = AUTOCOMPLETE_KIND.get(request.GET.get("model_name", ""))
+        kind = request.GET.get("kind")
+        if kind not in Category.Kind.values:
+            kind = AUTOCOMPLETE_KIND.get(request.GET.get("model_name", ""))
         if kind:
             queryset = queryset.filter(category__kind=kind)
         queryset = queryset.filter(is_active=True)
