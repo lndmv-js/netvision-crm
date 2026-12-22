@@ -222,7 +222,22 @@ class ProjectAdmin(admin.ModelAdmin):
 
     @admin.display(description="документы объекта")
     def documents(self, obj):
-        return format_html(
-            "<span style='color:#888'>Договор, акт выполненных работ, акт испытаний, "
-            "заявление на проверку — следующий шаг (ждём эталонные договоры).</span>"
-        )
+        estimates = list(obj.estimates.all()) if obj.pk else []
+        if not estimates:
+            return format_html("<span style='color:#888'>Сначала создайте КП — договор делается на каждое КП.</span>")
+        rows = []
+        for estimate in estimates:
+            contract = estimate.contract_or_none
+            if contract:
+                rows.append(format_html(
+                    '<a href="{}"><b>Договор №{}</b></a> от {} · <a href="{}">Word</a>',
+                    reverse("admin:documents_contract_change", args=[contract.pk]), contract.number, contract.date.strftime("%d.%m.%Y"),
+                    reverse("admin:documents_contract_docx", args=[contract.pk]),
+                ))
+            else:
+                rows.append(format_html(
+                    'КП №{} — <a href="{}">создать договор</a>',
+                    estimate.number, reverse("admin:estimates_estimate_contract", args=[estimate.pk]),
+                ))
+        rows.append(format_html("<span style='color:#888'>Акты, заявление и счета — следующие шаги.</span>"))
+        return format_html_join("", "<p style='margin:0 0 6px'>{}</p>", ((r,) for r in rows))

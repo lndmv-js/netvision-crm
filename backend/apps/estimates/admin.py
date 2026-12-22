@@ -162,7 +162,27 @@ class EstimateAdmin(PlainRelatedMixin, admin.ModelAdmin):
     def get_urls(self):
         return [
             path("<int:pk>/kp.docx", self.admin_site.admin_view(self.kp_docx), name="estimates_estimate_kp"),
+            path("<int:pk>/contract/", self.admin_site.admin_view(self.open_contract), name="estimates_estimate_contract"),
         ] + super().get_urls()
+
+    def open_contract(self, request, pk):
+        """Договор КП: открыть, а если его нет — создать из шаблона системы."""
+        from apps.documents.models import Contract
+
+        estimate = self.get_queryset(request).filter(pk=pk).first()
+        if estimate is None or not request.user.has_perm("documents.view_contract"):
+            raise Http404
+        contract = Contract.objects.filter(estimate=estimate).first()
+        if contract is None:
+            if not request.user.has_perm("documents.add_contract"):
+                raise Http404
+            try:
+                contract = Contract.create_for(estimate)
+            except ValueError as error:
+                messages.error(request, str(error))
+                return HttpResponseRedirect(reverse("admin:estimates_estimate_change", args=[pk]))
+            messages.success(request, f"Договор №{contract.number} создан из шаблона. Проверьте дату и срок.")
+        return HttpResponseRedirect(reverse("admin:documents_contract_change", args=[contract.pk]))
 
     def kp_docx(self, request, pk):
         from apps.documents.views import kp_response

@@ -121,6 +121,13 @@ class Estimate(models.Model):
             if ln.purchase_price is None
         )
 
+    @property
+    def contract_or_none(self):
+        try:
+            return self.contract
+        except models.ObjectDoesNotExist:
+            return None
+
     def fill_text_from_templates(self, force=False) -> bool:
         if self.text.strip() and not force:
             return False

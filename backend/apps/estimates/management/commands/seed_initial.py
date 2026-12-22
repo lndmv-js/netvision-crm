@@ -34,6 +34,12 @@ class Command(BaseCommand):
 
         KpTextTemplate.objects.get_or_create(slot="start", defaults={"text": START})
         KpTextTemplate.objects.get_or_create(slot="end", defaults={"text": END})
+        from apps.documents.contract_texts import DEFAULT_TEMPLATES
+        from apps.documents.models import ContractTemplate
+
+        for code, (subject, text) in DEFAULT_TEMPLATES.items():
+            if code in systems:
+                ContractTemplate.objects.get_or_create(system=systems[code], defaults={"subject": subject, "text": text})
 
         for system in systems.values():
             KpTextTemplate.objects.get_or_create(system=system, defaults={"text": default_text(system.code)})

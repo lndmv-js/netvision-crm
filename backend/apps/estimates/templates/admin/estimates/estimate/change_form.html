@@ -10,7 +10,8 @@
 {% endblock %}
 
 {% block object-tools-items %}
-  {% if original %}<li><a href="{% url 'admin:estimates_estimate_kp' original.pk %}">Скачать КП (Word)</a></li>{% endif %}
+  {% if original %}<li><a href="{% url 'admin:estimates_estimate_kp' original.pk %}">Скачать КП (Word)</a></li>
+  <li><a href="{% url 'admin:estimates_estimate_contract' original.pk %}">{% if original.contract_or_none %}Договор №{{ original.number }}{% else %}Создать договор{% endif %}</a></li>{% endif %}
   {{ block.super }}
 {% endblock %}
 
