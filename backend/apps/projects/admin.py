@@ -1,7 +1,8 @@
 from django import forms
 from django.contrib import admin
 from django.db import models
-from django.urls import reverse
+from django.http import Http404, HttpResponseRedirect
+from django.urls import path, reverse
 from django.utils.html import format_html, format_html_join
 
 from apps.catalog.formatting import money
@@ -22,23 +23,32 @@ class SystemTypeAdmin(admin.ModelAdmin):
 
 def estimates_list(project):
     """Список КП объекта со ссылками и кнопка «Создать КП»."""
+    estimates = list(project.estimates.all())
     items = format_html_join(
         "",
-        '<li><a href="{}">КП №{} · {} — {} сом</a></li>',
+        '<li><a href="{}">КП №{} · {} — {} сом</a> &nbsp;·&nbsp; <a href="{}">Word</a></li>',
         (
             (
                 reverse("admin:estimates_estimate_change", args=[e.pk]),
                 e.number,
                 ", ".join(str(s) for s in e.systems.all()) or "—",
                 money(e.total),
+                reverse("admin:estimates_estimate_kp", args=[e.pk]),
             )
-            for e in project.estimates.all()
+            for e in estimates
         ),
     )
+    combined = ""
+    if len(estimates) > 1:
+        combined = format_html(
+            '<p style="margin:0 0 8px"><a href="{}"><b>Все КП одним документом (Word)</b></a> — {} сом</p>',
+            reverse("admin:projects_project_kp", args=[project.pk]),
+            money(sum(e.total for e in estimates)),
+        )
     add_url = reverse("admin:estimates_estimate_add") + f"?project={project.pk}"
     return format_html(
-        '<ul style="margin:0 0 8px; padding-left:18px">{}</ul><a class="addlink" href="{}">Создать КП</a>',
-        items, add_url,
+        '<ul style="margin:0 0 8px; padding-left:18px">{}</ul>{}<a class="addlink" href="{}">Создать КП</a>',
+        items, combined, add_url,
     )
 
 
@@ -78,16 +88,48 @@ class ProjectAdmin(admin.ModelAdmin):
             field.widget.can_add_related = False
         return field
 
+    def get_urls(self):
+        return [
+            path("<int:pk>/kp.docx", self.admin_site.admin_view(self.kp_docx), name="projects_project_kp"),
+        ] + super().get_urls()
+
+    def kp_docx(self, request, pk):
+        from apps.documents.views import kp_response
+
+        project = self.get_queryset(request).filter(pk=pk).first()
+        if project is None or not self.has_view_permission(request, project):
+            raise Http404
+        estimates = list(project.estimates.all())
+        if not estimates:
+            raise Http404
+        return kp_response(estimates, f"КП {project.number} {project.name}.docx")
+
+    def render_change_form(self, request, context, *args, **kwargs):
+        context["show_create_kp"] = True
+        return super().render_change_form(request, context, *args, **kwargs)
+
+    def response_change(self, request, obj):
+        if "_create_kp" in request.POST:
+            return self._to_new_kp(obj)
+        return super().response_change(request, obj)
+
+    def _to_new_kp(self, obj):
+        return HttpResponseRedirect(reverse("admin:estimates_estimate_add") + f"?project={obj.pk}")
+
     def response_add(self, request, obj, post_url_continue=None):
-        # После создания объекта сразу открываем его карточку: оттуда — «Создать смету».
+        if "_create_kp" in request.POST:
+            return self._to_new_kp(obj)
+        # После создания объекта сразу открываем его карточку: оттуда — «Создать КП».
         if "_addanother" not in request.POST:
             request.POST = request.POST.copy()
             request.POST["_continue"] = "1"
         return super().response_add(request, obj, post_url_continue)
 
     def get_fieldsets(self, request, obj=None):
-        if obj is None:  # КП и документы появляются после сохранения объекта
-            return [fs for fs in self.fieldsets if fs[0] not in self.AFTER_SAVE]
+        if obj is None:  # КП и документы появятся после сохранения объекта
+            return [fs for fs in self.fieldsets if fs[0] not in self.AFTER_SAVE] + [
+                ("Коммерческие предложения", {"fields": ["estimates_block"]}),
+            ]
         return self.fieldsets
 
     @admin.display(description="системы")
@@ -103,6 +145,8 @@ class ProjectAdmin(admin.ModelAdmin):
 
     @admin.display(description="КП объекта")
     def estimates_block(self, obj):
+        if obj is None or obj.pk is None:
+            return "КП создаётся после сохранения объекта — нажмите «Сохранить и создать КП» внизу."
         return estimates_list(obj)
 
     @admin.display(description="документы объекта")

@@ -9,6 +9,11 @@
 </style>
 {% endblock %}
 
+{% block object-tools-items %}
+  {% if original %}<li><a href="{% url 'admin:estimates_estimate_kp' original.pk %}">Скачать КП (Word)</a></li>{% endif %}
+  {{ block.super }}
+{% endblock %}
+
 {% block after_related_objects %}{{ block.super }}
 {% if original %}
 <fieldset class="module aligned">

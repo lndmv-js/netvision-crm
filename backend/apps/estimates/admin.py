@@ -5,8 +5,8 @@ from django.contrib import admin, messages
 from django.contrib.admin.widgets import AutocompleteSelect
 from django.db import models
 from django.forms.models import BaseInlineFormSet
-from django.http import HttpResponseRedirect
-from django.urls import reverse
+from django.http import Http404, HttpResponseRedirect
+from django.urls import path, reverse
 from django.utils.html import format_html
 
 from apps.projects.models import Project, SystemType
@@ -112,6 +112,19 @@ class EstimateAdmin(PlainRelatedMixin, admin.ModelAdmin):
 
     def get_model_perms(self, request):
         return {}
+
+    def get_urls(self):
+        return [
+            path("<int:pk>/kp.docx", self.admin_site.admin_view(self.kp_docx), name="estimates_estimate_kp"),
+        ] + super().get_urls()
+
+    def kp_docx(self, request, pk):
+        from apps.documents.views import kp_response
+
+        estimate = self.get_queryset(request).filter(pk=pk).first()
+        if estimate is None or not self.has_view_permission(request, estimate):
+            raise Http404
+        return kp_response([estimate], f"КП {estimate.number}.docx")
 
     def get_inlines(self, request, obj):
         return self.inlines if obj else []  # строки — после выбора систем
