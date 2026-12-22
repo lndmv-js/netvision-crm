@@ -1,0 +1,6 @@
+/* Большое поле для текста КП: на всю ширину, подпись сверху. */
+.field-text .flex-container { display: block; }
+.field-text label { float: none; display: block; width: auto; margin-bottom: 6px; }
+.field-text textarea { width: 100% !important; max-width: 1000px; min-height: 480px !important; max-height: none !important; box-sizing: border-box;
+  font-family: Calibri, Arial, sans-serif; font-size: 15px; line-height: 1.45; }
+.field-text .help { margin-left: 0 !important; padding-left: 0 !important; }

@@ -38,8 +38,12 @@ class KpDocumentTests(TestCase):
         self.assertIn("50\u00a0400", text)   # материалы
         self.assertIn("70\u00a0600", text)   # работы
         self.assertIn("121\u00a0000 сом", text)
-        self.assertIn("85\u00a0000 сом", text)
-        self.assertIn("36\u00a0000 сом", text)
+        self.assertIn("Итого по материалам", text)
+        self.assertIn("Итого по трудозатратам", text)
+        # предоплата — только строкой текста, без отдельного блока и остатка
+        self.assertIn("Необходимая предоплата 85\u00a0000 (восемьдесят пять тысяч) сом.", text)
+        self.assertNotIn("Остаток", text)
+        self.assertNotIn("{", text)
 
     def test_client_name_and_specs_in_document(self):
         product = Product.objects.get(name="Извещатель пожарный дымовой ИП212-141")
@@ -65,15 +69,46 @@ class KpDocumentTests(TestCase):
         self.assertIn("СИСТЕМА ВИДЕОНАБЛЮДЕНИЯ", text)
         self.assertIn("130\u00a0000 сом", text)  # 121 000 + 9 000
 
-    def test_terms_and_company_from_profile(self):
+    def test_company_from_profile(self):
         company = CompanyProfile.load()
         company.phones = "+996 555 000 000"
-        company.kp_terms = "Срок монтажа — 10 дней\nГарантия на монтаж — 6 месяцев"
         company.save()
         text = doc_text(build_kp([self.estimate]))
         self.assertIn("+996 555 000 000", text)
-        self.assertIn("Гарантия на монтаж — 6 месяцев", text)
         self.assertIn("Козаченко П. С.", text)
+
+    def test_text_from_aps_template_with_maintenance_devices(self):
+        text = doc_text(build_kp([self.estimate]))
+        self.assertIn("Техническое обслуживание системы автоматической пожарной сигнализации", text)
+        self.assertIn("извещатели пожарные дымовые — 12 шт;", text)
+        self.assertIn("извещатели пожарные тепловые — 12 шт;", text)
+        self.assertIn("извещатели пожарные ручные (ИПР) — 2 шт;", text)
+        self.assertIn("подлежащих техническому обслуживанию: 26 шт.", text)
+
+    def test_edited_text_and_bold_and_bullets(self):
+        self.estimate.text = "- **Срок монтажа** 10 дней, итого {итого} ({итого_прописью})\nОбычная строка"
+        self.estimate.save()
+        doc = Document(BytesIO(build_kp([self.estimate])))
+        par = next(p for p in doc.paragraphs if p.text.startswith("Срок монтажа"))
+        self.assertEqual(par.text, "Срок монтажа 10 дней, итого 121\u00a0000 (сто двадцать одна тысяча)")
+        self.assertEqual(par.style.name, "List Bullet")
+        self.assertTrue(par.runs[0].bold)
+        self.assertFalse(par.runs[1].bold)
+        self.assertIn("Обычная строка", [p.text for p in doc.paragraphs])
+
+    def test_several_kp_text_without_repeats(self):
+        video = SystemType.objects.get(code="video")
+        second = Estimate.objects.create(project=self.project)
+        second.systems.set([video])
+        second.fill_text_from_templates()
+        EstimateLine.objects.create(
+            estimate=second, product=Product.objects.get(name="NVR HiLook (16 каналов до 8MP)"), quantity=1
+        )
+        text = doc_text(build_kp([self.estimate, second]))
+        self.assertEqual(text.count("Необходимая предоплата"), 1)
+        self.assertIn("Необходимая предоплата 91\u00a0000", text)  # одна предоплата от общей суммы
+        self.assertEqual(text.count("Срок действия коммерческого предложения"), 1)
+        self.assertIn("Гарантия на выполненные монтажные работы системы видеонаблюдения", text)
 
     def test_qty_format(self):
         self.assertEqual(qty(D("12.00")), "12")

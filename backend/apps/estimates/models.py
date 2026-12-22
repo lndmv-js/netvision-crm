@@ -49,6 +49,11 @@ class Estimate(models.Model):
         help_text="Если заполнено, заменяет расчёт по проценту.",
     )
     note = models.TextField("примечание", blank=True)
+    text = models.TextField(
+        "текст под таблицами", blank=True,
+        help_text="Идёт в КП после итога. Заполняется из «Тексты КП» по системам; "
+                  "очистите поле и сохраните — подставится заново.",
+    )
     created_at = models.DateTimeField("создана", auto_now_add=True)
     updated_at = models.DateTimeField("изменена", auto_now=True)
 
@@ -115,6 +120,15 @@ class Estimate(models.Model):
             for ln in self._lines(EstimateLine.Section.MATERIALS)
             if ln.purchase_price is None
         )
+
+    def fill_text_from_templates(self, force=False) -> bool:
+        if self.text.strip() and not force:
+            return False
+        from apps.documents.models import kp_text_for
+
+        self.text = kp_text_for(self.systems.all())
+        Estimate.objects.filter(pk=self.pk).update(text=self.text)
+        return True
 
     def lines_outside_systems(self, system_ids) -> list["EstimateLine"]:
         """Строки с позициями систем, которых нет среди system_ids.

@@ -94,7 +94,7 @@ class ProjectRulesTests(TestCase):
         self.assertEqual(self.project.kp_total, D("130000"))
         self.assertEqual(self.project.kp_prepayment, D("91000"))  # 70% от 130 000, а не 85 000 + 7 000
         data = self.client.get(reverse("admin:projects_project_kp", args=[self.project.pk])).content
-        self.assertIn("91\u00a0000 сом", text_of(data))
+        self.assertIn("91\u00a0000 (девяносто одна тысяча) сом", text_of(data))
 
     def test_combined_manual_prepayment_validated(self):
         self.add_video_kp()

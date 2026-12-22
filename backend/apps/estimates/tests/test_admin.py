@@ -204,3 +204,30 @@ class AdminFlowTests(TestCase):
         work = Product.objects.get(name="Прокладка гофры")
         self.assertEqual(work.price_mode, Product.PriceMode.FIXED)
         self.assertEqual(work.sale_price, D("40"))
+
+
+    # --- текст под таблицами: из шаблонов систем, правится в КП, выводится ниже итогов ---
+    def test_text_filled_from_templates_and_editable(self):
+        from apps.documents.models import KpTextTemplate
+
+        KpTextTemplate.objects.create(system=self.aps, text="- **Предоплата {предоплата} сом**\nОбщая строка")
+        KpTextTemplate.objects.create(system=self.video, text="Про камеры\nОбщая строка")
+        estimate = self.add_estimate([self.aps, self.video])
+        estimate.refresh_from_db()
+        self.assertEqual(estimate.text, "- **Предоплата {предоплата} сом**\nОбщая строка\n\nПро камеры")
+
+        page = self.client.get(reverse("admin:estimates_estimate_change", args=[estimate.pk])).content.decode()
+        self.assertIn('name="text"', page)
+        self.assertIn("{то_список}", page)  # подсказка по меткам
+        self.assertLess(page.index("Итоги"), page.index('name="text"'))  # поле ниже таблиц и итогов
+        self.assertLess(page.index('id="materialline-group"'), page.index('name="text"'))
+
+        estimate.text = "Свой текст"
+        estimate.save()
+        self.client.get(reverse("admin:estimates_estimate_change", args=[estimate.pk]))
+        estimate.refresh_from_db()
+        self.assertEqual(estimate.text, "Свой текст")  # открыть КП — текст не трогает
+
+    def test_templates_page_for_owner_only(self):
+        url = reverse("admin:documents_kptexttemplate_changelist")
+        self.assertEqual(self.client.get(url).status_code, 200)

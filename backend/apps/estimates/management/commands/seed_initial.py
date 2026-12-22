@@ -29,6 +29,11 @@ class Command(BaseCommand):
             )
             created["типов систем"] += is_new
         systems = {s.code: s for s in SystemType.objects.all()}
+        from apps.documents.kp_texts import default_text
+        from apps.documents.models import KpTextTemplate
+
+        for system in systems.values():
+            KpTextTemplate.objects.get_or_create(system=system, defaults={"text": default_text(system.code)})
 
         categories = {}
         for name, kind, order, codes in seed_data.CATEGORIES:
@@ -76,6 +81,7 @@ class Command(BaseCommand):
             project=project, date=data["date"], prepayment_manual=Decimal(data["prepayment_manual"])
         )
         estimate.systems.set(project.systems.all())
+        estimate.fill_text_from_templates()
         for section, product_name, qty, price, name in data["lines"]:
             EstimateLine.objects.create(
                 estimate=estimate,

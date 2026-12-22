@@ -14,6 +14,12 @@
   {{ block.super }}
 {% endblock %}
 
+{% block field_sets %}
+{% for fieldset in adminform %}{% if fieldset.name != text_fieldset %}
+  {% include "admin/includes/fieldset.html" with heading_level=2 prefix="fieldset" id_prefix=0 id_suffix=forloop.counter0 %}
+{% endif %}{% endfor %}
+{% endblock %}
+
 {% block after_related_objects %}{{ block.super }}
 {% if original %}
 <fieldset class="module aligned">
@@ -22,11 +28,13 @@
     <tr><td>Итого по материалам</td><td style="text-align:right">{{ original.materials_total|money }} сом</td></tr>
     <tr><td>Итого по трудозатратам</td><td style="text-align:right">{{ original.labor_total|money }} сом</td></tr>
     <tr><td><b>Общий итог</b></td><td style="text-align:right"><b>{{ original.total|money }} сом</b></td></tr>
-    <tr><td>Предоплата{% if original.prepayment_manual is None %} ({{ original.prepayment_percent|floatformat:"-2" }}%){% endif %}</td>
+    <tr><td>Предоплата (в КП — через текст ниже){% if original.prepayment_manual is None %} ({{ original.prepayment_percent|floatformat:"-2" }}%){% endif %}</td>
         <td style="text-align:right">{{ original.prepayment|money }} сом</td></tr>
-    <tr><td>Остаток после сдачи</td><td style="text-align:right">{{ original.remainder|money }} сом</td></tr>
   </table>
 </fieldset>
+{% for fieldset in adminform %}{% if fieldset.name == text_fieldset %}
+  {% include "admin/includes/fieldset.html" with heading_level=2 prefix="fieldset" id_prefix=0 id_suffix=99 %}
+{% endif %}{% endfor %}
 {% if can_view_margin %}
 <fieldset class="module aligned">
   <h2>Маржа (видно только вам)</h2>

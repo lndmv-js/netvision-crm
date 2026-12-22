@@ -17,7 +17,9 @@ from docx.shared import Cm, Pt, RGBColor
 from apps.catalog.formatting import money
 from apps.estimates.models import EstimateLine
 
+from .kp_texts import merge_texts
 from .models import CompanyProfile
+from .words import number_words
 
 LOGO = Path(__file__).parent / "static_files" / "logo.png"
 FONT = "Calibri"
@@ -101,7 +103,7 @@ def _header(doc, company):
         first = False
 
 
-def _lines_table(doc, title, lines, *, with_specs):
+def _lines_table(doc, title, total_label, lines, *, with_specs):
     _write(doc.add_paragraph(), title, bold=True).paragraph_format.space_before = Pt(8)
     table = doc.add_table(rows=1, cols=6)
     table.style = "Table Grid"
@@ -123,7 +125,7 @@ def _lines_table(doc, title, lines, *, with_specs):
     total = sum((ln.amount for ln in lines), Decimal("0"))
     row = table.add_row().cells
     merged = row[0].merge(row[4])
-    _write(merged, f"Итого: {title.lower()}", bold=True, align=WD_ALIGN_PARAGRAPH.RIGHT)
+    _write(merged, total_label, bold=True, align=WD_ALIGN_PARAGRAPH.RIGHT)
     _write(row[5], money(total), bold=True, align=WD_ALIGN_PARAGRAPH.RIGHT)
     _set_widths(table)
 
@@ -137,6 +139,51 @@ def _totals(doc, rows):
         cells[0].width, cells[1].width = Cm(7), Cm(3.5)
         _write(cells[0], label, bold=bold, align=WD_ALIGN_PARAGRAPH.RIGHT)
         _write(cells[1], f"{money(value)} сом", bold=bold, align=WD_ALIGN_PARAGRAPH.RIGHT)
+
+
+TO_LABELS = {  # группа ТО → как пишем в КП
+    "smoke": "извещатели пожарные дымовые",
+    "heat": "извещатели пожарные тепловые",
+    "manual": "извещатели пожарные ручные (ИПР)",
+}
+
+
+def _placeholder_values(estimates, total, prepayment) -> dict[str, str]:
+    to_counts: dict[str, Decimal] = {}
+    for estimate in estimates:
+        for line in estimate.lines.select_related("product"):
+            group = line.product.maintenance_group if line.product_id else ""
+            if group and line.section == EstimateLine.Section.MATERIALS:
+                to_counts[group] = to_counts.get(group, Decimal("0")) + line.quantity
+    to_lines = [f"{TO_LABELS.get(g, g)} — {qty(to_counts[g])} шт;" for g in TO_LABELS if g in to_counts]
+    return {
+        "{итого}": money(total),
+        "{итого_прописью}": number_words(total),
+        "{материалы}": money(sum((e.materials_total for e in estimates), Decimal("0"))),
+        "{работы}": money(sum((e.labor_total for e in estimates), Decimal("0"))),
+        "{предоплата}": money(prepayment),
+        "{предоплата_прописью}": number_words(prepayment),
+        "{то_список}": "\n".join(to_lines),
+        "{то_всего}": qty(sum(to_counts.values(), Decimal("0"))),
+    }
+
+
+def _text_block(doc, text, values):
+    for key, value in values.items():
+        text = text.replace(key, value)
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        bullet = line.startswith("- ")
+        par = doc.add_paragraph(style="List Bullet") if bullet else doc.add_paragraph()
+        par.paragraph_format.space_after = Pt(2)
+        if bullet:
+            line = line[2:].strip()
+        par.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+        for i, chunk in enumerate(line.split("**")):  # **жирный**
+            if chunk:
+                _write(par, chunk, bold=i % 2 == 1)
 
 
 def build_kp(estimates) -> bytes:
@@ -188,9 +235,9 @@ def build_kp(estimates) -> bytes:
         materials = [ln for ln in lines if ln.section == EstimateLine.Section.MATERIALS]
         labor = [ln for ln in lines if ln.section == EstimateLine.Section.LABOR]
         if materials:
-            _lines_table(doc, "Материалы и оборудование", materials, with_specs=True)
+            _lines_table(doc, "Материалы и оборудование", "Итого по материалам", materials, with_specs=True)
         if labor:
-            _lines_table(doc, "Трудозатраты", labor, with_specs=False)
+            _lines_table(doc, "Трудозатраты", "Итого по трудозатратам", labor, with_specs=False)
         if several:
             doc.add_paragraph()
             _totals(doc, [(f"Итого по разделу «{names}»", estimate.total, False)])
@@ -203,19 +250,14 @@ def build_kp(estimates) -> bytes:
 
         prepayment = calc_prepayment(total, project.kp_prepayment_percent)
     doc.add_paragraph()
-    _totals(doc, [
-        ("Общий итог", total, True),
-        ("Предоплата", prepayment, False),
-        ("Остаток после сдачи работ", total - prepayment, False),
-    ])
+    _totals(doc, [("Общий итог", total, True)])
 
-    terms = [t.strip() for t in company.kp_terms.splitlines() if t.strip()]
-    if terms:
-        head = doc.add_paragraph()
-        head.paragraph_format.space_before = Pt(12)
-        _write(head, "Условия", bold=True)
-        for term in terms:
-            _write(doc.add_paragraph(style="List Bullet"), term)
+    # Текст под таблицами: у каждого КП свой; в общем документе — подряд, повторы один раз.
+    text = merge_texts([e.text for e in estimates]) if several else estimates[0].text
+    values = _placeholder_values(estimates, total, prepayment)
+    if text.strip():
+        doc.add_paragraph()
+        _text_block(doc, text, values)
 
     sign = doc.add_paragraph()
     sign.paragraph_format.space_before = Pt(24)

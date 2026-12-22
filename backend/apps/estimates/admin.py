@@ -42,6 +42,7 @@ class PlainRelatedMixin:
         return field
 
 
+TEXT_FIELDSET = "Текст под таблицами (идёт в КП)"
 MARGIN_PERM = "estimates.view_margin"
 OWNER_ONLY_LINE_FIELDS = {"supplier", "purchase_price", "margin_display"}
 
@@ -143,6 +144,10 @@ class EstimateAdmin(PlainRelatedMixin, admin.ModelAdmin):
     Сначала выбираются системы, после сохранения — таблицы с товарами этих систем."""
 
     form = EstimateForm
+
+    class Media:
+        css = {"all": ["documents/kp_text.css"]}
+
     list_display = ["__str__", "date", "total_display"]
     search_fields = ["project__number", "project__name", "project__client__name"]
     autocomplete_fields = ["project"]
@@ -173,6 +178,7 @@ class EstimateAdmin(PlainRelatedMixin, admin.ModelAdmin):
     def render_change_form(self, request, context, *args, **kwargs):
         context["show_save_and_add_another"] = False
         context["can_view_margin"] = can_view_margin(request)
+        context["text_fieldset"] = TEXT_FIELDSET
         return super().render_change_form(request, context, *args, **kwargs)
 
     def get_fieldsets(self, request, obj=None):
@@ -181,6 +187,7 @@ class EstimateAdmin(PlainRelatedMixin, admin.ModelAdmin):
         fieldsets = [
             (None, {"fields": ["number_display", "project_info", "systems", "date"]}),
             ("Оплата", {"fields": ["prepayment_percent", "prepayment_manual"]}),
+            (TEXT_FIELDSET, {"fields": ["text"]}),  # в шаблоне выводится под таблицами и итогами
         ]
         if can_view_margin(request):  # примечание — внутренняя заметка владельца
             fieldsets.append(("Примечание (видно только вам, в документы не попадает)", {"fields": ["note"]}))
@@ -199,6 +206,13 @@ class EstimateAdmin(PlainRelatedMixin, admin.ModelAdmin):
             own = project.systems.all()
             # В КП — только системы объекта (если в карточке они отмечены).
             form.base_fields["systems"].queryset = own if own.exists() else SystemType.objects.all()
+        if "text" in form.base_fields:
+            from apps.documents.admin import placeholders_help
+
+            form.base_fields["text"].widget = forms.Textarea(attrs={"rows": 24, "style": "width:100%;max-width:960px"})
+            form.base_fields["text"].help_text = format_html(
+                "{}<br>{}", form.base_fields["text"].help_text, placeholders_help()
+            )
         return form
 
     @staticmethod
@@ -228,6 +242,7 @@ class EstimateAdmin(PlainRelatedMixin, admin.ModelAdmin):
     def save_related(self, request, form, formsets, change):
         super().save_related(request, form, formsets, change)
         estimate = form.instance
+        estimate.fill_text_from_templates()  # пустой текст — берём из шаблонов систем
         if estimate.prepayment > estimate.total:
             messages.warning(
                 request,
