@@ -167,7 +167,29 @@ class ProjectAdmin(admin.ModelAdmin):
             ]
             fieldsets[0] = (None, {"fields": ["number", "date", "systems"]})  # новый — всегда «Новый»
             return fieldsets
+        if obj.estimates.count() > 1:  # текст общего документа — когда КП несколько
+            return [
+                (name, {**opts, "fields": opts["fields"] + ["kp_text"]}) if name == "Коммерческие предложения"
+                else (name, opts)
+                for name, opts in self.fieldsets
+            ]
         return self.fieldsets
+
+    def get_form(self, request, obj=None, **kwargs):
+        if obj is not None and not obj.kp_text.strip() and obj.estimates.count() > 1:
+            obj.kp_text = obj.combined_kp_text()  # пусто — собираем из шаблонов, дальше правится
+            Project.objects.filter(pk=obj.pk).update(kp_text=obj.kp_text)
+        form = super().get_form(request, obj, **kwargs)
+        if "kp_text" in form.base_fields:
+            from apps.documents.admin import placeholders_help
+
+            field = form.base_fields["kp_text"]
+            field.widget = forms.Textarea(attrs={"rows": 24})
+            field.help_text = format_html("{}<br>{}", field.help_text, placeholders_help())
+        return form
+
+    class Media:
+        css = {"all": ["documents/kp_text.css"]}
 
     STATUS_COLORS = {
         "new": "#6b7280", "kp_sent": "#2563eb", "contract": "#7c3aed", "in_progress": "#d97706",

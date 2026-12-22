@@ -3,7 +3,7 @@
 import django.db.models.deletion
 from django.db import migrations, models
 
-from apps.documents.kp_texts import default_text, merge_texts
+from apps.documents.migrations._kp_texts_v1 import default_text, merge_texts  # тексты на момент миграции
 
 
 def fill(apps, schema_editor):

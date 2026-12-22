@@ -17,7 +17,7 @@ from docx.shared import Cm, Pt, RGBColor
 from apps.catalog.formatting import money
 from apps.estimates.models import EstimateLine
 
-from .kp_texts import merge_texts
+from .kp_texts import TO_PLACEHOLDERS
 from .models import CompanyProfile
 from .words import number_words
 
@@ -130,15 +130,13 @@ def _lines_table(doc, title, total_label, lines, *, with_specs):
     _set_widths(table)
 
 
-def _totals(doc, rows):
-    table = doc.add_table(rows=0, cols=2)
-    _no_borders(table)
-    table.alignment = WD_TABLE_ALIGNMENT.RIGHT
-    for label, value, bold in rows:
-        cells = table.add_row().cells
-        cells[0].width, cells[1].width = Cm(7), Cm(3.5)
-        _write(cells[0], label, bold=bold, align=WD_ALIGN_PARAGRAPH.RIGHT)
-        _write(cells[1], f"{money(value)} сом", bold=bold, align=WD_ALIGN_PARAGRAPH.RIGHT)
+def _total_line(doc, label, value, *, bold=True):
+    """«Общий итог: 17 000 сом» — справа, сразу под таблицей, подпись рядом с суммой."""
+    par = doc.add_paragraph()
+    par.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    par.paragraph_format.space_before = Pt(6)
+    _write(par, f"{label}: {money(value)} сом", bold=bold)
+    return par
 
 
 TO_LABELS = {  # группа ТО → как пишем в КП
@@ -163,27 +161,48 @@ def _placeholder_values(estimates, total, prepayment) -> dict[str, str]:
         "{работы}": money(sum((e.labor_total for e in estimates), Decimal("0"))),
         "{предоплата}": money(prepayment),
         "{предоплата_прописью}": number_words(prepayment),
-        "{то_список}": "\n".join(to_lines),
-        "{то_всего}": qty(sum(to_counts.values(), Decimal("0"))),
+        "{то_список}": "\n".join(
+            ["В состав оборудования, подлежащего техническому обслуживанию, входят:", *to_lines]
+        ) if to_lines else "",
+        "{то_всего}": qty(sum(to_counts.values(), Decimal("0"))) if to_counts else "",
     }
 
 
+GAP = Pt(8)  # отступ между абзацами, как пустая строка в образце
+
+
 def _text_block(doc, text, values):
-    for key, value in values.items():
-        text = text.replace(key, value)
+    """Текст под таблицами: «# » — пункт с номером, **…** — жирный, остальное — абзацы."""
+    lines = []
     for raw in text.splitlines():
-        line = raw.strip()
-        if not line:
-            continue
+        if any(key in raw for key in TO_PLACEHOLDERS) and not values["{то_всего}"]:
+            continue  # нет извещателей для ТО — строки про них не выводим
+        for key, value in values.items():
+            raw = raw.replace(key, value)
+        lines.extend(ln.strip() for ln in raw.splitlines())
+    lines = [ln for ln in lines if ln]
+
+    number = 0
+    for i, line in enumerate(lines):
+        numbered = line.startswith("# ")
         bullet = line.startswith("- ")
         par = doc.add_paragraph(style="List Bullet") if bullet else doc.add_paragraph()
-        par.paragraph_format.space_after = Pt(2)
-        if bullet:
-            line = line[2:].strip()
+        fmt = par.paragraph_format
         par.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
-        for i, chunk in enumerate(line.split("**")):  # **жирный**
+        fmt.line_spacing = 1.08
+        if numbered:
+            number += 1
+            line = line[2:].strip()
+            fmt.space_before = Pt(14 if i else 18)
+            _write(par, f"{number}. ", bold=True)
+        elif bullet:
+            line = line[2:].strip()
+        # заголовок пункта прижат к своему абзацу, остальное — с отступом после
+        next_plain = i + 1 < len(lines) and not lines[i + 1].startswith("# ")
+        for k, chunk in enumerate(line.split("**")):
             if chunk:
-                _write(par, chunk, bold=i % 2 == 1)
+                _write(par, chunk, bold=k % 2 == 1)
+        fmt.space_after = Pt(2) if numbered and next_plain else GAP  # _write обнуляет отступ
 
 
 def build_kp(estimates) -> bytes:
@@ -239,8 +258,7 @@ def build_kp(estimates) -> bytes:
         if labor:
             _lines_table(doc, "Трудозатраты", "Итого по трудозатратам", labor, with_specs=False)
         if several:
-            doc.add_paragraph()
-            _totals(doc, [(f"Итого по разделу «{names}»", estimate.total, False)])
+            _total_line(doc, f"Итого по разделу «{names}»", estimate.total, bold=False)
 
     total = sum((e.total for e in estimates), Decimal("0"))
     # Одно КП — его предоплата; несколько — одна предоплата объекта от общей суммы.
@@ -249,19 +267,17 @@ def build_kp(estimates) -> bytes:
         from apps.estimates.models import calc_prepayment  # выбрана часть КП — считаем от их суммы
 
         prepayment = calc_prepayment(total, project.kp_prepayment_percent)
-    doc.add_paragraph()
-    _totals(doc, [("Общий итог", total, True)])
+    _total_line(doc, "Общий итог", total).paragraph_format.space_before = Pt(10)
 
     # Текст под таблицами: у каждого КП свой; в общем документе — подряд, повторы один раз.
-    text = merge_texts([e.text for e in estimates]) if several else estimates[0].text
+    text = project.combined_kp_text() if several else estimates[0].text
     values = _placeholder_values(estimates, total, prepayment)
     if text.strip():
-        doc.add_paragraph()
         _text_block(doc, text, values)
 
     sign = doc.add_paragraph()
-    sign.paragraph_format.space_before = Pt(24)
-    _write(sign, f"{company.legal_name}  ____________________  {company.signer}")
+    sign.paragraph_format.space_before = Pt(28)
+    _write(sign, f"{company.signer}  ____________________")
 
     buffer = BytesIO()
     doc.save(buffer)

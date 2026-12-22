@@ -29,8 +29,11 @@ class Command(BaseCommand):
             )
             created["типов систем"] += is_new
         systems = {s.code: s for s in SystemType.objects.all()}
-        from apps.documents.kp_texts import default_text
+        from apps.documents.kp_texts import END, START, default_text
         from apps.documents.models import KpTextTemplate
+
+        KpTextTemplate.objects.get_or_create(slot="start", defaults={"text": START})
+        KpTextTemplate.objects.get_or_create(slot="end", defaults={"text": END})
 
         for system in systems.values():
             KpTextTemplate.objects.get_or_create(system=system, defaults={"text": default_text(system.code)})

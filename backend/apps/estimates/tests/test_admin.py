@@ -210,11 +210,14 @@ class AdminFlowTests(TestCase):
     def test_text_filled_from_templates_and_editable(self):
         from apps.documents.models import KpTextTemplate
 
-        KpTextTemplate.objects.create(system=self.aps, text="- **Предоплата {предоплата} сом**\nОбщая строка")
-        KpTextTemplate.objects.create(system=self.video, text="Про камеры\nОбщая строка")
+        KpTextTemplate.objects.update_or_create(slot="start", defaults={"text": "# Предоплата **{предоплата}** сом"})
+        KpTextTemplate.objects.update_or_create(slot="end", defaults={"text": "# Срок действия"})
+        KpTextTemplate.objects.create(system=self.video, text="Про камеры")
+        KpTextTemplate.objects.create(system=self.aps, text="Про пожарку")
         estimate = self.add_estimate([self.aps, self.video])
         estimate.refresh_from_db()
-        self.assertEqual(estimate.text, "- **Предоплата {предоплата} сом**\nОбщая строка\n\nПро камеры")
+        # начало, системы по порядку, конец
+        self.assertEqual(estimate.text, "# Предоплата **{предоплата}** сом\nПро пожарку\nПро камеры\n# Срок действия")
 
         page = self.client.get(reverse("admin:estimates_estimate_change", args=[estimate.pk])).content.decode()
         self.assertIn('name="text"', page)

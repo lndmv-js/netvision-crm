@@ -69,6 +69,35 @@ class KpDocumentTests(TestCase):
         self.assertIn("СИСТЕМА ВИДЕОНАБЛЮДЕНИЯ", text)
         self.assertIn("130\u00a0000 сом", text)  # 121 000 + 9 000
 
+    def test_numbered_items_and_bold_amount(self):
+        doc = Document(BytesIO(build_kp([self.estimate])))
+        texts = [p.text for p in doc.paragraphs]
+        first = next(p for p in doc.paragraphs if "Необходимая предоплата" in p.text)
+        self.assertEqual(first.text, "1. Необходимая предоплата 85\u00a0000 (восемьдесят пять тысяч) сом.")
+        self.assertEqual([r.text for r in first.runs if r.bold], ["1. ", "85\u00a0000 (восемьдесят пять тысяч)"])
+        numbered = [t.split(".")[0] for t in texts if t[:2].rstrip(".").isdigit() and ". " in t[:4]]
+        self.assertEqual(numbered, ["1", "2", "3", "4", "5"])
+        self.assertIn("5. Срок действия коммерческого предложения", texts)
+        self.assertIn("Общий итог: 121\u00a0000 сом", texts)
+        self.assertEqual(texts[-1], "Козаченко П. С.  ____________________")
+        self.assertFalse(any(p.style.name == "List Bullet" for p in doc.paragraphs))
+
+    def test_no_maintenance_devices_hides_their_lines(self):
+        self.estimate.lines.filter(product__maintenance_group__gt="").delete()
+        text = doc_text(build_kp([self.estimate]))
+        self.assertNotIn("входят:", text)
+        self.assertNotIn("Общее количество устройств", text)
+        self.assertIn("Техническое обслуживание системы автоматической пожарной сигнализации", text)
+
+    def test_two_systems_in_one_kp_keep_order(self):
+        ops = SystemType.objects.get(code="ops")
+        self.project.systems.add(ops)
+        self.estimate.systems.add(ops)
+        self.estimate.fill_text_from_templates(force=True)
+        text = doc_text(build_kp([self.estimate]))
+        self.assertLess(text.index("охранно-пожарной"), text.index("Дополнительные условия"))
+        self.assertEqual(text.count("Срок действия коммерческого предложения"), 1)
+
     def test_company_from_profile(self):
         company = CompanyProfile.load()
         company.phones = "+996 555 000 000"

@@ -79,6 +79,11 @@ class Project(models.Model):
         validators=[MinValueValidator(Decimal("0"))],
         help_text="Если заполнено, заменяет расчёт по проценту.",
     )
+    kp_text = models.TextField(
+        "текст под таблицами общего КП", blank=True,
+        help_text="Для документа «Все КП одним документом». Пусто — собирается из «Тексты КП» "
+                  "по системам всех КП (начало, системы, конец).",
+    )
     created_at = models.DateTimeField("создан", auto_now_add=True)
     updated_at = models.DateTimeField("изменён", auto_now=True)
 
@@ -118,6 +123,14 @@ class Project(models.Model):
         from apps.estimates.models import calc_prepayment
 
         return calc_prepayment(self.kp_total, self.kp_prepayment_percent)
+
+    def combined_kp_text(self) -> str:
+        if self.kp_text.strip():
+            return self.kp_text
+        from apps.documents.models import kp_text_for
+        from apps.projects.models import SystemType
+
+        return kp_text_for(SystemType.objects.filter(estimates__project=self).distinct())
 
     @property
     def kp_remainder(self) -> Decimal:

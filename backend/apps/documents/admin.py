@@ -4,6 +4,7 @@ from django.http import HttpResponseRedirect
 from django.urls import reverse
 
 from django import forms
+from django.db.models import Case, When
 from django.utils.html import format_html, format_html_join
 
 from .kp_texts import PLACEHOLDERS
@@ -35,24 +36,33 @@ class CompanyProfileAdmin(admin.ModelAdmin):
 def placeholders_help() -> str:
     return format_html(
         "{}{}",
-        "Строка с «- » — пункт списка, **текст** — жирный. Метки заменяются суммами при выгрузке КП:",
+        format_html(
+            "Текст КП = «Начало» + тексты систем КП + «Конец».<br>"
+            "<code># текст</code> — пункт с номером (1., 2., 3. — номера ставятся сами); "
+            "<code>**текст**</code> — жирный; обычная строка — абзац. Метки заменяются при выгрузке КП:"
+        ),
         format_html_join("", "<br><code>{}</code> — {}", PLACEHOLDERS.items()),
     )
 
 
+SLOT_ORDER = Case(When(slot="start", then=0), When(slot="system", then=1), default=2)
+
+
 @admin.register(KpTextTemplate)
 class KpTextTemplateAdmin(admin.ModelAdmin):
-    """Текст по системе. Новое КП берёт тексты своих систем; одинаковые строки — один раз."""
+    """Начало и конец — для всех КП, между ними — тексты систем КП."""
 
-    list_display = ["system", "start"]
+    list_display = ["__str__", "start"]
+    list_display_links = ["__str__"]
 
     class Media:
         css = {"all": ["documents/kp_text.css"]}
 
-    fields = ["system", "text"]
+    def get_queryset(self, request):
+        return super().get_queryset(request).annotate(_o=SLOT_ORDER).order_by("_o", "system__sort_order")
 
-    def get_readonly_fields(self, request, obj=None):
-        return ["system"] if obj else []
+    def get_fields(self, request, obj=None):
+        return ["text"] if obj else ["slot", "system", "text"]
 
     def has_delete_permission(self, request, obj=None):
         return False
@@ -60,11 +70,11 @@ class KpTextTemplateAdmin(admin.ModelAdmin):
     def get_form(self, request, obj=None, **kwargs):
         form = super().get_form(request, obj, **kwargs)
         field = form.base_fields["text"]
-        field.widget = forms.Textarea(attrs={"rows": 30, "style": "width:100%;max-width:960px"})
+        field.widget = forms.Textarea(attrs={"rows": 24})
         field.help_text = placeholders_help()
         return form
 
     @admin.display(description="начало текста")
     def start(self, obj):
         first = next((ln for ln in obj.text.splitlines() if ln.strip()), "")
-        return first[:90]
+        return first[:100]
