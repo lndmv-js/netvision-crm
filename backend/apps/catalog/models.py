@@ -19,6 +19,10 @@ class Category(models.Model):
 
     name = models.CharField("название", max_length=200, unique=True)
     kind = models.CharField("тип", max_length=20, choices=Kind.choices, default=Kind.MATERIAL)
+    systems = models.ManyToManyField(
+        "projects.SystemType", blank=True, related_name="categories", verbose_name="системы",
+        help_text="В КП каких систем показывать. Ничего не отмечено — во всех (кабель, крепёж).",
+    )
     sort_order = models.PositiveIntegerField("порядок", default=0)
 
     class Meta:
@@ -84,7 +88,18 @@ class Product(models.Model):
         HEAT = "heat", "Извещатель тепловой"
         MANUAL = "manual", "Извещатель ручной (ИПР)"
 
-    name = models.CharField("наименование", max_length=300, unique=True)
+    name = models.CharField(
+        "наименование (для нас)", max_length=300, unique=True,
+        help_text="Как в прайсе магазина, с моделью — чтобы найти и купить.",
+    )
+    client_name = models.CharField(
+        "наименование для клиента", max_length=300, blank=True,
+        help_text="Так товар будет назван в КП и договоре. Пусто — как для нас.",
+    )
+    specs = models.TextField(
+        "характеристики для клиента", blank=True,
+        help_text="Что важно заказчику: разрешение, дальность ИК, угол обзора…",
+    )
     category = models.ForeignKey(
         Category, on_delete=models.PROTECT, related_name="products", verbose_name="категория"
     )
@@ -120,6 +135,11 @@ class Product(models.Model):
 
     def __str__(self):
         return self.name
+
+    @property
+    def document_name(self) -> str:
+        """Название в документах для клиента."""
+        return self.client_name or self.name
 
     def clean(self):
         errors = {}
@@ -184,8 +204,8 @@ class SupplierOffer(models.Model):
     is_active = models.BooleanField("активно", default=True)
 
     class Meta:
-        verbose_name = "предложение магазина"
-        verbose_name_plural = "предложения магазинов"
+        verbose_name = "цена магазина"
+        verbose_name_plural = "цены магазинов"
         ordering = ["product", "-price"]
         constraints = [
             models.UniqueConstraint(

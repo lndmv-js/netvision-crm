@@ -1,9 +1,15 @@
+from urllib.parse import urlencode
+
 from django import forms
 from django.contrib import admin, messages
+from django.contrib.admin.widgets import AutocompleteSelect
 from django.db import models
 from django.forms.models import BaseInlineFormSet
+from django.http import HttpResponseRedirect
 from django.urls import reverse
 from django.utils.html import format_html
+
+from apps.projects.models import Project, SystemType
 
 from apps.catalog.formatting import money
 
@@ -36,7 +42,27 @@ class PlainRelatedMixin:
         return field
 
 
-class MaterialLineInline(PlainRelatedMixin, admin.TabularInline):
+class EstimateAutocomplete(AutocompleteSelect):
+    """Автодополнение товара, которое передаёт номер КП: поиск покажет только товары его систем."""
+
+    def __init__(self, *args, estimate_id=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.estimate_id = estimate_id
+
+    def get_url(self):
+        url = super().get_url()
+        return f"{url}?{urlencode({'estimate': self.estimate_id})}" if self.estimate_id else url
+
+
+class ProductBySystemMixin:
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == "product":
+            estimate_id = request.resolver_match.kwargs.get("object_id")
+            kwargs["widget"] = EstimateAutocomplete(db_field, self.admin_site, estimate_id=estimate_id)
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+
+class MaterialLineInline(ProductBySystemMixin, PlainRelatedMixin, admin.TabularInline):
     model = MaterialLine
     formset = SectionFormSet
     extra = 3
@@ -57,7 +83,7 @@ class MaterialLineInline(PlainRelatedMixin, admin.TabularInline):
         return money(obj.margin) if obj.pk else "—"
 
 
-class LaborLineInline(PlainRelatedMixin, admin.TabularInline):
+class LaborLineInline(ProductBySystemMixin, PlainRelatedMixin, admin.TabularInline):
     model = LaborLine
     formset = SectionFormSet
     extra = 3
@@ -72,42 +98,68 @@ class LaborLineInline(PlainRelatedMixin, admin.TabularInline):
 
 
 @admin.register(Estimate)
-class EstimateAdmin(admin.ModelAdmin):
-    """Смета открывается из карточки объекта; в меню отдельно не показывается."""
+class EstimateAdmin(PlainRelatedMixin, admin.ModelAdmin):
+    """КП открывается из карточки объекта; в меню отдельно не показывается.
+    Сначала выбираются системы, после сохранения — таблицы с товарами этих систем."""
 
-    list_display = ["project", "date", "total_display"]
+    list_display = ["__str__", "date", "total_display"]
     search_fields = ["project__number", "project__name", "project__client__name"]
     autocomplete_fields = ["project"]
     inlines = [MaterialLineInline, LaborLineInline]
-    readonly_fields = ["project_info"]
+    readonly_fields = ["project_info", "number_display"]
+    formfield_overrides = {models.ManyToManyField: {"widget": forms.CheckboxSelectMultiple}}
     actions = ["fill_purchase_prices"]
 
     def get_model_perms(self, request):
         return {}
+
+    def get_inlines(self, request, obj):
+        return self.inlines if obj else []  # строки — после выбора систем
 
     def render_change_form(self, request, context, *args, **kwargs):
         context["show_save_and_add_another"] = False
         return super().render_change_form(request, context, *args, **kwargs)
 
     def get_fieldsets(self, request, obj=None):
-        head = ["project_info", "date"] if obj else ["project", "date"]
+        if obj is None:
+            return [(None, {"fields": ["project", "systems", "date"]})]
         return [
-            (None, {"fields": head}),
+            (None, {"fields": ["number_display", "project_info", "systems", "date"]}),
             ("Оплата", {"fields": ["prepayment_percent", "prepayment_manual"]}),
             (None, {"fields": ["note"]}),
         ]
+
+    def get_form(self, request, obj=None, **kwargs):
+        form = super().get_form(request, obj, **kwargs)
+        project = obj.project if obj else self._project_from_request(request)
+        if project is not None and "systems" in form.base_fields:
+            own = project.systems.all()
+            # В КП — только системы объекта (если в карточке они отмечены).
+            form.base_fields["systems"].queryset = own if own.exists() else SystemType.objects.all()
+        return form
+
+    @staticmethod
+    def _project_from_request(request):
+        project_id = request.GET.get("project") or request.POST.get("project")
+        if project_id and str(project_id).isdigit():
+            return Project.objects.filter(pk=project_id).first()
+        return None
 
     def get_queryset(self, request):
         return (
             super().get_queryset(request)
             .select_related("project__client")
-            .prefetch_related("lines", "project__systems")
+            .prefetch_related("lines", "systems")
         )
 
     def get_changeform_initial_data(self, request):
         initial = super().get_changeform_initial_data(request)
-        if "project" in request.GET:
-            initial["project"] = request.GET["project"]
+        project = self._project_from_request(request)
+        if project is not None:
+            initial["project"] = project.pk
+            systems = project.systems.all()
+            if systems.count() == 1:
+                initial["systems"] = list(systems)
         return initial
 
     def save_related(self, request, form, formsets, change):
@@ -116,18 +168,14 @@ class EstimateAdmin(admin.ModelAdmin):
         if estimate.prepayment > estimate.total:
             messages.warning(
                 request,
-                f"Предоплата {money(estimate.prepayment)} сом больше итога сметы {money(estimate.total)} сом.",
+                f"Предоплата {money(estimate.prepayment)} сом больше итога КП {money(estimate.total)} сом.",
             )
 
+    def response_add(self, request, obj, post_url_continue=None):
+        # После выбора систем сразу открываем КП: там таблицы товаров и работ.
+        return HttpResponseRedirect(reverse("admin:estimates_estimate_change", args=[obj.pk]))
+
     def response_post_save_change(self, request, obj):
-        return self._back_to_project(obj)
-
-    def response_post_save_add(self, request, obj):
-        return self._back_to_project(obj)
-
-    def _back_to_project(self, obj):
-        from django.http import HttpResponseRedirect
-
         return HttpResponseRedirect(reverse("admin:projects_project_change", args=[obj.project_id]))
 
     @admin.action(description="Подтянуть закупочные цены в пустые строки")
@@ -135,14 +183,17 @@ class EstimateAdmin(admin.ModelAdmin):
         updated = sum(estimate.fill_missing_purchase_prices() for estimate in queryset)
         self.message_user(request, f"Обновлено строк: {updated}.")
 
+    @admin.display(description="КП №")
+    def number_display(self, obj):
+        return obj.number
+
     @admin.display(description="объект")
     def project_info(self, obj):
         p = obj.project
         url = reverse("admin:projects_project_change", args=[p.pk])
-        systems = ", ".join(str(s) for s in p.systems.all()) or "—"
         return format_html(
-            '<a href="{}"><b>№{} · {}</b></a><br>{}<br>Заказчик: {}<br>Системы: {}',
-            url, p.number, p.name, p.address, p.client, systems,
+            '<a href="{}"><b>№{} · {}</b></a><br>{}<br>Заказчик: {}',
+            url, p.number, p.name, p.address, p.client,
         )
 
     @admin.display(description="общий итог")

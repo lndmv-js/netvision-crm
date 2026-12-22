@@ -13,13 +13,19 @@ PREPAYMENT_STEP = Decimal("1000")
 
 
 class Estimate(models.Model):
-    """Смета объекта: два раздела — «Материалы и оборудование» и «Трудозатраты».
-    Номер, заказчик и адрес берутся из объекта."""
+    """КП (смета) объекта: два раздела — «Материалы и оборудование» и «Трудозатраты».
+    На объекте может быть несколько КП — например, отдельно видеонаблюдение и АПС.
+    Номер: номер объекта + порядковый номер КП (2612201-1). Заказчик и адрес — из объекта."""
 
-    project = models.OneToOneField(
-        "projects.Project", on_delete=models.CASCADE, related_name="estimate", verbose_name="объект"
+    project = models.ForeignKey(
+        "projects.Project", on_delete=models.CASCADE, related_name="estimates", verbose_name="объект"
     )
-    date = models.DateField("дата сметы", default=timezone.localdate)
+    index = models.PositiveIntegerField("№ КП на объекте", blank=True, editable=False)
+    systems = models.ManyToManyField(
+        "projects.SystemType", related_name="estimates", verbose_name="системы",
+        help_text="В КП будут предлагаться только товары и работы этих систем.",
+    )
+    date = models.DateField("дата КП", default=timezone.localdate)
     prepayment_percent = models.DecimalField(
         "предоплата, % от итога",
         max_digits=5,
@@ -40,16 +46,27 @@ class Estimate(models.Model):
     updated_at = models.DateTimeField("изменена", auto_now=True)
 
     class Meta:
-        verbose_name = "смета"
-        verbose_name_plural = "сметы"
-        ordering = ["-date", "-id"]
+        verbose_name = "КП"
+        verbose_name_plural = "КП"
+        ordering = ["project", "index"]
+        constraints = [
+            models.UniqueConstraint(fields=["project", "index"], name="uniq_estimate_index_per_project")
+        ]
 
     def __str__(self):
-        return f"Смета к объекту {self.project}" if self.project_id else "Смета"
+        if not self.project_id or not self.index:
+            return "Новое КП"
+        return f"КП №{self.number} · {self.project.name}"
 
     @property
     def number(self) -> str:
-        return self.project.number
+        return f"{self.project.number}-{self.index}"
+
+    def save(self, *args, **kwargs):
+        if not self.index:
+            last = Estimate.objects.filter(project_id=self.project_id).aggregate(m=models.Max("index"))["m"]
+            self.index = (last or 0) + 1
+        super().save(*args, **kwargs)
 
     # --- итоги -------------------------------------------------------------
     def _lines(self, section=None):
@@ -140,7 +157,7 @@ class EstimateLine(models.Model):
     )
     name = models.CharField(
         "наименование в документе", max_length=300, blank=True,
-        help_text="Пусто — возьмётся из каталога. Можно дописать, например «(окончательный метраж по факту)».",
+        help_text="Пусто — возьмётся название для клиента из каталога. Можно дописать, например «(окончательный метраж по факту)».",
     )
     unit = models.CharField("ед. изм.", max_length=10, choices=Unit.choices, blank=True)
     quantity = models.DecimalField(
@@ -183,7 +200,7 @@ class EstimateLine(models.Model):
         if product is None:
             return
         if not self.name:
-            self.name = product.name
+            self.name = product.document_name
         if not self.unit:
             self.unit = product.unit
         if self.sale_price is None:

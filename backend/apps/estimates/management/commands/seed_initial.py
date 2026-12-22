@@ -13,7 +13,7 @@ from apps.projects.models import Project, SystemType
 class Command(BaseCommand):
     help = (
         "Заводит стартовый каталог (из КП июня 2026) и типы систем. "
-        "Существующие записи не перезаписывает. --sample добавляет пример сметы №260627."
+        "Существующие записи не перезаписывает. --sample добавляет пример: объект №260627 и его КП."
     )
 
     def add_arguments(self, parser):
@@ -23,9 +23,18 @@ class Command(BaseCommand):
     def handle(self, *args, sample=False, **options):
         created = {"категорий": 0, "товаров и работ": 0, "типов систем": 0}
 
+        for code, name, short, order in seed_data.SYSTEM_TYPES:
+            _, is_new = SystemType.objects.get_or_create(
+                code=code, defaults={"name": name, "short_name": short, "sort_order": order}
+            )
+            created["типов систем"] += is_new
+        systems = {s.code: s for s in SystemType.objects.all()}
+
         categories = {}
-        for name, kind, order in seed_data.CATEGORIES:
+        for name, kind, order, codes in seed_data.CATEGORIES:
             obj, is_new = Category.objects.get_or_create(name=name, defaults={"kind": kind, "sort_order": order})
+            if is_new:
+                obj.systems.set([systems[c] for c in codes])
             categories[name] = obj
             created["категорий"] += is_new
 
@@ -43,12 +52,6 @@ class Command(BaseCommand):
                 },
             )
             created["товаров и работ"] += is_new
-
-        for code, name, short, order in seed_data.SYSTEM_TYPES:
-            _, is_new = SystemType.objects.get_or_create(
-                code=code, defaults={"name": name, "short_name": short, "sort_order": order}
-            )
-            created["типов систем"] += is_new
 
         self.stdout.write("Создано: " + ", ".join(f"{k} — {v}" for k, v in created.items()))
 
@@ -72,6 +75,7 @@ class Command(BaseCommand):
         estimate = Estimate.objects.create(
             project=project, date=data["date"], prepayment_manual=Decimal(data["prepayment_manual"])
         )
+        estimate.systems.set(project.systems.all())
         for section, product_name, qty, price, name in data["lines"]:
             EstimateLine.objects.create(
                 estimate=estimate,
@@ -82,6 +86,6 @@ class Command(BaseCommand):
                 name=name or "",
             )
         self.stdout.write(
-            f"Пример: объект №{project.number}, смета — материалы {estimate.materials_total}, "
+            f"Пример: КП №{estimate.number}, материалы {estimate.materials_total}, "
             f"работы {estimate.labor_total}, итог {estimate.total}"
         )

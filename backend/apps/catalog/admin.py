@@ -1,5 +1,7 @@
+from django import forms
 from django.contrib import admin
-from django.db.models import Count
+from django.db import models
+from django.db.models import Count, Q
 from django.utils.html import format_html, format_html_join
 
 from .formatting import money
@@ -13,14 +15,24 @@ class MarkupTierInline(admin.TabularInline):
 
 @admin.register(Category)
 class CategoryAdmin(admin.ModelAdmin):
-    list_display = ["name", "kind", "tiers_display", "products_count", "sort_order"]
+    list_display = ["name", "kind", "systems_display", "tiers_display", "products_count", "sort_order"]
     list_editable = ["sort_order"]
-    list_filter = ["kind"]
+    list_filter = ["kind", "systems"]
     search_fields = ["name"]
+    fields = ["name", "kind", "systems", "sort_order"]
     inlines = [MarkupTierInline]
+    formfield_overrides = {models.ManyToManyField: {"widget": forms.CheckboxSelectMultiple}}
 
     def get_queryset(self, request):
-        return super().get_queryset(request).annotate(_products=Count("products")).prefetch_related("markup_tiers")
+        return (
+            super().get_queryset(request)
+            .annotate(_products=Count("products"))
+            .prefetch_related("markup_tiers", "systems")
+        )
+
+    @admin.display(description="системы")
+    def systems_display(self, obj):
+        return ", ".join(str(s) for s in obj.systems.all()) or "все"
 
     @admin.display(description="ступени наценки")
     def tiers_display(self, obj):
@@ -64,7 +76,7 @@ AUTOCOMPLETE_KIND = {
 class ProductAdmin(admin.ModelAdmin):
     """Общий список скрыт из меню (там «Товары» и «Работы»), но нужен для автодополнения в сметах."""
 
-    search_fields = ["name"]
+    search_fields = ["name", "client_name"]
 
     def get_model_perms(self, request):
         return {}
@@ -74,7 +86,19 @@ class ProductAdmin(admin.ModelAdmin):
         if kind:
             queryset = queryset.filter(category__kind=kind)
         queryset = queryset.filter(is_active=True)
-        return super().get_search_results(request, queryset, search_term)
+        duplicates = False
+        estimate_id = request.GET.get("estimate", "")
+        if estimate_id.isdigit():
+            from apps.estimates.models import Estimate
+
+            systems = Estimate.objects.filter(pk=estimate_id).values_list("systems", flat=True)
+            # Товары систем КП + общие категории (без систем: кабель, крепёж).
+            queryset = queryset.filter(
+                Q(category__systems__in=list(systems)) | Q(category__systems__isnull=True)
+            )
+            duplicates = True
+        queryset, more_duplicates = super().get_search_results(request, queryset, search_term)
+        return queryset, duplicates or more_duplicates
 
 
 @admin.register(Material)
@@ -83,12 +107,13 @@ class MaterialAdmin(admin.ModelAdmin):
         "name", "category", "unit", "price_mode",
         "sale_price_display", "max_purchase_display", "margin_display", "offers_count", "is_active",
     ]
-    list_filter = ["category", "price_mode", "is_test_act_device", "maintenance_group", "is_active"]
-    search_fields = ["name"]
+    list_filter = ["category__systems", "category", "price_mode", "is_test_act_device", "maintenance_group", "is_active"]
+    search_fields = ["name", "client_name"]
     inlines = [SupplierOfferInline]
     readonly_fields = ["price_breakdown", "created_at", "updated_at"]
     fieldsets = [
         (None, {"fields": ["name", "category", "unit", "is_active"]}),
+        ("Для клиента (в КП и договоре)", {"fields": ["client_name", "specs"]}),
         ("Цена клиенту", {"fields": ["price_mode", "custom_markup_percent", "fixed_price", "price_breakdown"]}),
         ("Для документов", {"fields": ["is_test_act_device", "maintenance_group"]}),
         (None, {"fields": ["note", "created_at", "updated_at"]}),
@@ -212,6 +237,11 @@ class PriceHistoryInline(admin.TabularInline):
 
 @admin.register(SupplierOffer)
 class SupplierOfferAdmin(admin.ModelAdmin):
+    """Цены вводятся в карточке товара; отдельный список скрыт из меню (понадобится для импорта прайсов)."""
+
+    def get_model_perms(self, request):
+        return {}
+
     list_display = ["product", "supplier", "supplier_sku", "price", "price_updated_at", "is_active"]
     list_filter = ["supplier", "is_active", ("product", admin.EmptyFieldListFilter)]
     search_fields = ["product__name", "supplier_name", "supplier_sku"]

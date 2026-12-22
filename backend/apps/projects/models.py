@@ -5,7 +5,8 @@ from apps.clients.models import Client
 
 
 class SystemType(models.Model):
-    """Тип системы: АПС, ОС, видеонаблюдение, СКУД. От него зависят тексты документов."""
+    """Тип системы: АПС, ОПС, видеонаблюдение, СКУД и домофония.
+    От него зависят товары в КП и тип договора."""
 
     code = models.SlugField("код", max_length=30, unique=True)
     name = models.CharField("название", max_length=200)
@@ -43,8 +44,14 @@ class Project(models.Model):
     )
     name = models.CharField("название объекта", max_length=300, help_text="Например: Швейный цех")
     address = models.CharField("адрес объекта", max_length=300)
-    contact_person = models.CharField("ответственное лицо", max_length=200, blank=True)
-    contact_phone = models.CharField("телефон ответственного", max_length=100, blank=True)
+    # Ответственное лицо — если объект ведёт не сам заказчик (необязательно).
+    contact_person = models.CharField("ФИО", max_length=200, blank=True)
+    contact_position = models.CharField(
+        "должность / кем приходится", max_length=200, blank=True,
+        help_text="Например: завхоз, управляющий, сын владельца.",
+    )
+    contact_phone = models.CharField("телефон", max_length=100, blank=True)
+    contact_other = models.CharField("другие контакты", max_length=300, blank=True, help_text="WhatsApp, e-mail…")
     systems = models.ManyToManyField(SystemType, blank=True, related_name="projects", verbose_name="системы")
     note = models.TextField("примечание", blank=True)
     created_at = models.DateTimeField("создан", auto_now_add=True)
