@@ -121,12 +121,35 @@ class MaterialAdmin(admin.ModelAdmin):
         (None, {"fields": ["note", "created_at", "updated_at"]}),
     ]
 
+    OWNER_ONLY = {"max_purchase_display", "margin_display", "offers_count", "price_breakdown"}
+
     def get_queryset(self, request):
         return (
             super().get_queryset(request)
             .select_related("category")
             .annotate(_offers=Count("offers"))
         )
+
+    @staticmethod
+    def _owner(request):
+        return request.user.has_perm("estimates.view_margin")
+
+    def get_list_display(self, request):
+        fields = super().get_list_display(request)
+        return fields if self._owner(request) else [f for f in fields if f not in self.OWNER_ONLY]
+
+    def get_fieldsets(self, request, obj=None):
+        fieldsets = super().get_fieldsets(request, obj)
+        if self._owner(request):
+            return fieldsets
+        # координатор: цена клиенту без закупок и расчёта
+        return [
+            (name, {**opts, "fields": [f for f in opts["fields"] if f not in self.OWNER_ONLY]})
+            for name, opts in fieldsets
+        ]
+
+    def get_inlines(self, request, obj):
+        return self.inlines if self._owner(request) else []
 
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
         if db_field.name == "category":

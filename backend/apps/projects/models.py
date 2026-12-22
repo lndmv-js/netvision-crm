@@ -1,3 +1,6 @@
+from decimal import Decimal
+
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import IntegrityError, models, transaction
 from django.utils import timezone
 
@@ -34,11 +37,22 @@ class Project(models.Model):
     """Объект — с него начинается работа. Смета, договор и акты создаются из объекта
     и берут из него номер, заказчика и адрес."""
 
+    class Status(models.TextChoices):
+        # Черновой список — уточняется у Петра. Меняется вручную в карточке объекта.
+        NEW = "new", "Новый"
+        KP_SENT = "kp_sent", "КП отправлено"
+        CONTRACT = "contract", "Договор"
+        IN_PROGRESS = "in_progress", "В работе"
+        HANDED_OVER = "handed_over", "Сдан"
+        CLOSED = "closed", "Закрыт"
+        REFUSED = "refused", "Отказ"
+
     number = models.CharField(
         "номер", max_length=20, unique=True, blank=True,
         help_text="Присваивается автоматически: дата ГГММДД + порядковый номер за день.",
     )
     date = models.DateField("дата", default=timezone.localdate)
+    status = models.CharField("статус", max_length=20, choices=Status.choices, default=Status.NEW)
     client = models.ForeignKey(
         Client, on_delete=models.PROTECT, related_name="projects", verbose_name="заказчик"
     )
@@ -54,6 +68,17 @@ class Project(models.Model):
     contact_other = models.CharField("другие контакты", max_length=300, blank=True, help_text="WhatsApp, e-mail…")
     systems = models.ManyToManyField(SystemType, blank=True, related_name="projects", verbose_name="системы")
     note = models.TextField("примечание", blank=True)
+    # Предоплата для общего документа из нескольких КП (и потом для договора):
+    # одна сумма от общего итога, округление один раз.
+    kp_prepayment_percent = models.DecimalField(
+        "предоплата по всем КП, %", max_digits=5, decimal_places=2, default=Decimal("70"),
+        validators=[MinValueValidator(Decimal("0")), MaxValueValidator(Decimal("100"))],
+    )
+    kp_prepayment_manual = models.DecimalField(
+        "предоплата по всем КП вручную, сом", max_digits=12, decimal_places=2, null=True, blank=True,
+        validators=[MinValueValidator(Decimal("0"))],
+        help_text="Если заполнено, заменяет расчёт по проценту.",
+    )
     created_at = models.DateTimeField("создан", auto_now_add=True)
     updated_at = models.DateTimeField("изменён", auto_now=True)
 
@@ -80,3 +105,20 @@ class Project(models.Model):
                     raise  # ошибка не из-за номера
                 self.number = ""
         raise IntegrityError("Не удалось присвоить номер объекту, попробуйте ещё раз.")
+
+    # --- все КП объекта вместе ----------------------------------------------
+    @property
+    def kp_total(self) -> Decimal:
+        return sum((e.total for e in self.estimates.all()), Decimal("0"))
+
+    @property
+    def kp_prepayment(self) -> Decimal:
+        if self.kp_prepayment_manual is not None:
+            return self.kp_prepayment_manual
+        from apps.estimates.models import calc_prepayment
+
+        return calc_prepayment(self.kp_total, self.kp_prepayment_percent)
+
+    @property
+    def kp_remainder(self) -> Decimal:
+        return self.kp_total - self.kp_prepayment

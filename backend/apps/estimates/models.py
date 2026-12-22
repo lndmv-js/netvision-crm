@@ -10,6 +10,13 @@ from apps.catalog.models import MONEY, NON_NEGATIVE, Category, Product, Supplier
 ZERO = Decimal("0")
 CENT = Decimal("0.01")
 PREPAYMENT_STEP = Decimal("1000")
+DEFAULT_PREPAYMENT_PERCENT = Decimal("70")
+
+
+def calc_prepayment(total: Decimal, percent: Decimal) -> Decimal:
+    """Процент от суммы, округлённый вверх до 1 000 сом."""
+    raw = total * percent / Decimal("100")
+    return (raw / PREPAYMENT_STEP).to_integral_value(rounding=ROUND_CEILING) * PREPAYMENT_STEP
 
 
 class Estimate(models.Model):
@@ -30,7 +37,7 @@ class Estimate(models.Model):
         "предоплата, % от итога",
         max_digits=5,
         decimal_places=2,
-        default=Decimal("70"),
+        default=DEFAULT_PREPAYMENT_PERCENT,
         validators=[MinValueValidator(ZERO), MaxValueValidator(Decimal("100"))],
     )
     prepayment_manual = models.DecimalField(
@@ -48,6 +55,7 @@ class Estimate(models.Model):
     class Meta:
         verbose_name = "КП"
         verbose_name_plural = "КП"
+        permissions = [("view_margin", "Видит закупки, маржу и примечание КП")]
         ordering = ["project", "index"]
         constraints = [
             models.UniqueConstraint(fields=["project", "index"], name="uniq_estimate_index_per_project")
@@ -108,6 +116,19 @@ class Estimate(models.Model):
             if ln.purchase_price is None
         )
 
+    def lines_outside_systems(self, system_ids) -> list["EstimateLine"]:
+        """Строки с позициями систем, которых нет среди system_ids.
+        Общие категории (без систем: кабель, крепёж) подходят к любой системе."""
+        wanted = {int(i) for i in system_ids}
+        outside = []
+        for line in self.lines.select_related("product__category").prefetch_related("product__category__systems"):
+            if line.product_id is None:
+                continue
+            own = {s.pk for s in line.product.category.systems.all()}
+            if own and not own & wanted:
+                outside.append(line)
+        return outside
+
     def fill_missing_purchase_prices(self) -> int:
         """Подставляет закупку из каталога в строки, где её нет (прайс появился позже сметы).
         Уже заполненные закупочные цены не меняет. Возвращает число обновлённых строк."""
@@ -123,8 +144,7 @@ class Estimate(models.Model):
     def prepayment(self) -> Decimal:
         if self.prepayment_manual is not None:
             return self.prepayment_manual
-        raw = self.total * self.prepayment_percent / Decimal("100")
-        return (raw / PREPAYMENT_STEP).to_integral_value(rounding=ROUND_CEILING) * PREPAYMENT_STEP
+        return calc_prepayment(self.total, self.prepayment_percent)
 
     @property
     def remainder(self) -> Decimal:

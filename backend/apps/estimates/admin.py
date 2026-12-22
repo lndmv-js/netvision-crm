@@ -42,6 +42,14 @@ class PlainRelatedMixin:
         return field
 
 
+MARGIN_PERM = "estimates.view_margin"
+OWNER_ONLY_LINE_FIELDS = {"supplier", "purchase_price", "margin_display"}
+
+
+def can_view_margin(request) -> bool:
+    return request.user.has_perm(MARGIN_PERM)
+
+
 class EstimateAutocomplete(AutocompleteSelect):
     """Автодополнение товара, которое передаёт поиску раздел таблицы (товары или работы)
     и номер КП (только позиции его систем).
@@ -79,6 +87,12 @@ class MaterialLineInline(ProductBySystemMixin, PlainRelatedMixin, admin.TabularI
     ]
     readonly_fields = ["position", "amount_display", "margin_display"]
     autocomplete_fields = ["product", "supplier"]
+
+    def get_fields(self, request, obj=None):
+        fields = super().get_fields(request, obj)
+        if can_view_margin(request):
+            return fields
+        return [f for f in fields if f not in OWNER_ONLY_LINE_FIELDS]
     formfield_overrides = NARROW
 
     @admin.display(description="сумма")
@@ -104,11 +118,31 @@ class LaborLineInline(ProductBySystemMixin, PlainRelatedMixin, admin.TabularInli
         return money(obj.amount) if obj.pk else "—"
 
 
+class EstimateForm(forms.ModelForm):
+    class Meta:
+        model = Estimate
+        fields = "__all__"
+
+    def clean_systems(self):
+        systems = self.cleaned_data["systems"]
+        if self.instance.pk:
+            outside = self.instance.lines_outside_systems([s.pk for s in systems])
+            if outside:
+                names = ", ".join(line.name for line in outside[:3])
+                more = f" и ещё {len(outside) - 3}" if len(outside) > 3 else ""
+                raise forms.ValidationError(
+                    f"Нельзя снять систему: в КП есть её позиции ({len(outside)} шт.): {names}{more}. "
+                    "Сначала удалите эти строки."
+                )
+        return systems
+
+
 @admin.register(Estimate)
 class EstimateAdmin(PlainRelatedMixin, admin.ModelAdmin):
     """КП открывается из карточки объекта; в меню отдельно не показывается.
     Сначала выбираются системы, после сохранения — таблицы с товарами этих систем."""
 
+    form = EstimateForm
     list_display = ["__str__", "date", "total_display"]
     search_fields = ["project__number", "project__name", "project__client__name"]
     autocomplete_fields = ["project"]
@@ -138,16 +172,25 @@ class EstimateAdmin(PlainRelatedMixin, admin.ModelAdmin):
 
     def render_change_form(self, request, context, *args, **kwargs):
         context["show_save_and_add_another"] = False
+        context["can_view_margin"] = can_view_margin(request)
         return super().render_change_form(request, context, *args, **kwargs)
 
     def get_fieldsets(self, request, obj=None):
         if obj is None:
             return [(None, {"fields": ["project", "systems", "date"]})]
-        return [
+        fieldsets = [
             (None, {"fields": ["number_display", "project_info", "systems", "date"]}),
             ("Оплата", {"fields": ["prepayment_percent", "prepayment_manual"]}),
-            (None, {"fields": ["note"]}),
         ]
+        if can_view_margin(request):  # примечание — внутренняя заметка владельца
+            fieldsets.append(("Примечание (видно только вам, в документы не попадает)", {"fields": ["note"]}))
+        return fieldsets
+
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        if not can_view_margin(request):
+            actions.pop("fill_purchase_prices", None)
+        return actions
 
     def get_form(self, request, obj=None, **kwargs):
         form = super().get_form(request, obj, **kwargs)

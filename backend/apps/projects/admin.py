@@ -1,5 +1,5 @@
 from django import forms
-from django.contrib import admin
+from django.contrib import admin, messages
 from django.db import models
 from django.http import Http404, HttpResponseRedirect
 from django.urls import path, reverse
@@ -40,10 +40,15 @@ def estimates_list(project):
     )
     combined = ""
     if len(estimates) > 1:
+        total = sum(e.total for e in estimates)
+        prepayment = project.kp_prepayment
         combined = format_html(
-            '<p style="margin:0 0 8px"><a href="{}"><b>Все КП одним документом (Word)</b></a> — {} сом</p>',
+            '<p style="margin:0 0 8px"><a href="{}"><b>Все КП одним документом (Word)</b></a> — '
+            "итог {} сом, предоплата {} сом{}, остаток {} сом</p>",
             reverse("admin:projects_project_kp", args=[project.pk]),
-            money(sum(e.total for e in estimates)),
+            money(total), money(prepayment),
+            " (вручную)" if project.kp_prepayment_manual is not None else f" ({project.kp_prepayment_percent.normalize():f}%)",
+            money(total - prepayment),
         )
     add_url = reverse("admin:estimates_estimate_add") + f"?project={project.pk}"
     return format_html(
@@ -52,25 +57,52 @@ def estimates_list(project):
     )
 
 
+class ProjectForm(forms.ModelForm):
+    class Meta:
+        model = Project
+        fields = "__all__"
+
+    def clean_systems(self):
+        systems = self.cleaned_data["systems"]
+        if self.instance.pk:
+            keep = {s.pk for s in systems}
+            for estimate in self.instance.estimates.prefetch_related("systems"):
+                used = [s for s in estimate.systems.all() if s.pk not in keep]
+                if used:
+                    raise forms.ValidationError(
+                        f"Нельзя снять «{', '.join(map(str, used))}»: эта система в КП №{estimate.number}. "
+                        "Сначала уберите её из КП."
+                    )
+        return systems
+
+    def clean(self):
+        data = super().clean()
+        manual = data.get("kp_prepayment_manual")
+        if self.instance.pk and manual is not None and manual > self.instance.kp_total:
+            self.add_error("kp_prepayment_manual", f"Больше общей суммы КП ({money(self.instance.kp_total)} сом).")
+        return data
+
+
 @admin.register(Project)
 class ProjectAdmin(admin.ModelAdmin):
-    list_display = ["number", "date", "name", "client", "address", "systems_display", "estimates_col"]
+    form = ProjectForm
+    list_display = ["number", "date", "status_badge", "name", "client", "address", "systems_display", "estimates_col"]
     list_display_links = ["number", "name"]
-    list_filter = ["systems", "date"]
+    list_filter = ["status", "systems", "date"]
     search_fields = ["number", "name", "address", "client__name", "client__phone", "contact_person", "contact_phone"]
     date_hierarchy = "date"
     autocomplete_fields = ["client"]
     readonly_fields = ["number", "estimates_block", "documents"]
     formfield_overrides = {models.ManyToManyField: {"widget": forms.CheckboxSelectMultiple}}
     fieldsets = [
-        (None, {"fields": ["number", "date", "systems"]}),
+        (None, {"fields": ["number", "date", "status", "systems"]}),
         ("Заказчик", {"fields": ["client"]}),
         (
             "Ответственное лицо — если объект ведёт не сам заказчик",
             {"classes": ["collapse"], "fields": ["contact_person", "contact_position", "contact_phone", "contact_other"]},
         ),
         ("Объект", {"fields": ["name", "address", "note"]}),
-        ("Коммерческие предложения", {"fields": ["estimates_block"]}),
+        ("Коммерческие предложения", {"fields": ["estimates_block", "kp_prepayment_percent", "kp_prepayment_manual"]}),
         ("Документы", {"fields": ["documents"]}),
     ]
     AFTER_SAVE = {"Коммерческие предложения", "Документы"}
@@ -102,6 +134,9 @@ class ProjectAdmin(admin.ModelAdmin):
         estimates = list(project.estimates.all())
         if not estimates:
             raise Http404
+        if len(estimates) > 1 and project.kp_prepayment > project.kp_total:
+            messages.error(request, "Предоплата по всем КП больше общей суммы — исправьте её в карточке объекта.")
+            return HttpResponseRedirect(reverse("admin:projects_project_change", args=[project.pk]))
         return kp_response(estimates, f"КП {project.number} {project.name}.docx")
 
     def render_change_form(self, request, context, *args, **kwargs):
@@ -127,10 +162,24 @@ class ProjectAdmin(admin.ModelAdmin):
 
     def get_fieldsets(self, request, obj=None):
         if obj is None:  # КП и документы появятся после сохранения объекта
-            return [fs for fs in self.fieldsets if fs[0] not in self.AFTER_SAVE] + [
+            fieldsets = [fs for fs in self.fieldsets if fs[0] not in self.AFTER_SAVE] + [
                 ("Коммерческие предложения", {"fields": ["estimates_block"]}),
             ]
+            fieldsets[0] = (None, {"fields": ["number", "date", "systems"]})  # новый — всегда «Новый»
+            return fieldsets
         return self.fieldsets
+
+    STATUS_COLORS = {
+        "new": "#6b7280", "kp_sent": "#2563eb", "contract": "#7c3aed", "in_progress": "#d97706",
+        "handed_over": "#059669", "closed": "#374151", "refused": "#dc2626",
+    }
+
+    @admin.display(description="статус", ordering="status")
+    def status_badge(self, obj):
+        return format_html(
+            '<span style="padding:2px 8px;border-radius:10px;color:#fff;background:{};white-space:nowrap">{}</span>',
+            self.STATUS_COLORS.get(obj.status, "#6b7280"), obj.get_status_display(),
+        )
 
     @admin.display(description="системы")
     def systems_display(self, obj):

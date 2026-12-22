@@ -27,6 +27,7 @@
     <tr><td>Остаток после сдачи</td><td style="text-align:right">{{ original.remainder|money }} сом</td></tr>
   </table>
 </fieldset>
+{% if can_view_margin %}
 <fieldset class="module aligned">
   <h2>Маржа (видно только вам)</h2>
   <table style="width:100%; max-width:520px">
@@ -35,6 +36,7 @@
     <tr><td>Строк без закупочной цены</td><td style="text-align:right">{{ original.lines_without_purchase_price }}</td></tr>
   </table>
 </fieldset>
+{% endif %}
 {% else %}
 <p class="help">Отметьте системы и сохраните — откроются таблицы товаров и работ этих систем.</p>
 {% endif %}

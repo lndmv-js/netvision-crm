@@ -193,7 +193,12 @@ def build_kp(estimates) -> bytes:
             _totals(doc, [(f"Итого по разделу «{names}»", estimate.total, False)])
 
     total = sum((e.total for e in estimates), Decimal("0"))
-    prepayment = sum((e.prepayment for e in estimates), Decimal("0"))
+    # Одно КП — его предоплата; несколько — одна предоплата объекта от общей суммы.
+    prepayment = estimates[0].prepayment if not several else project.kp_prepayment
+    if several and {e.pk for e in estimates} != {e.pk for e in project.estimates.all()}:
+        from apps.estimates.models import calc_prepayment  # выбрана часть КП — считаем от их суммы
+
+        prepayment = calc_prepayment(total, project.kp_prepayment_percent)
     doc.add_paragraph()
     _totals(doc, [
         ("Общий итог", total, True),
