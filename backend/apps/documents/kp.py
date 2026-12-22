@@ -20,9 +20,11 @@ from apps.estimates.models import EstimateLine
 from .models import CompanyProfile
 
 LOGO = Path(__file__).parent / "static_files" / "logo.png"
-FONT = "Arial"
+FONT = "Calibri"
+# Размеры как в образце КП Петра: заголовок 12 pt, всё остальное 11 pt, текст чёрный.
+TITLE_SIZE = 12
+TEXT_SIZE = 11
 GREY = RGBColor(0x6B, 0x72, 0x80)
-RED = RGBColor(0xE5, 0x33, 0x2E)
 HEAD_FILL = "E5E7EB"
 
 # ширины колонок таблицы: №, наименование, ед., кол-во, цена, сумма (всего 18 см)
@@ -63,7 +65,7 @@ def _no_borders(table):
     table._tbl.tblPr.append(borders)
 
 
-def _write(cell_or_par, text, *, bold=False, size=10, color=None, align=None, new_par=False):
+def _write(cell_or_par, text, *, bold=False, size=TEXT_SIZE, color=None, align=None, new_par=False):
     par = cell_or_par
     if hasattr(cell_or_par, "paragraphs"):  # ячейка
         par = cell_or_par.add_paragraph() if new_par else cell_or_par.paragraphs[0]
@@ -94,35 +96,35 @@ def _header(doc, company):
     lines = [company.legal_name, company.phones, company.email, company.website, company.address]
     first = True
     for line in filter(None, lines):
-        _write(right, line, size=9, color=GREY, align=WD_ALIGN_PARAGRAPH.RIGHT, new_par=not first,
+        _write(right, line, color=GREY, align=WD_ALIGN_PARAGRAPH.RIGHT, new_par=not first,
                bold=first)
         first = False
 
 
 def _lines_table(doc, title, lines, *, with_specs):
-    _write(doc.add_paragraph(), title, bold=True, size=11).paragraph_format.space_before = Pt(8)
+    _write(doc.add_paragraph(), title, bold=True).paragraph_format.space_before = Pt(8)
     table = doc.add_table(rows=1, cols=6)
     table.style = "Table Grid"
     table.alignment = WD_TABLE_ALIGNMENT.CENTER
     for cell, text in zip(table.rows[0].cells, ["№", "Наименование", "Ед.", "Кол-во", "Цена, сом", "Сумма, сом"]):
         _shade(cell, HEAD_FILL)
-        _write(cell, text, bold=True, size=9, align=WD_ALIGN_PARAGRAPH.CENTER)
+        _write(cell, text, bold=True, align=WD_ALIGN_PARAGRAPH.CENTER)
     for number, line in enumerate(lines, 1):
         cells = table.add_row().cells
-        _write(cells[0], str(number), size=9, align=WD_ALIGN_PARAGRAPH.CENTER)
-        _write(cells[1], line.name, size=9)
+        _write(cells[0], str(number), align=WD_ALIGN_PARAGRAPH.CENTER)
+        _write(cells[1], line.name)
         specs = line.product.specs.strip() if with_specs and line.product_id else ""
         if specs:
-            _write(cells[1], specs, size=8, color=GREY, new_par=True)
-        _write(cells[2], line.get_unit_display() or line.unit, size=9, align=WD_ALIGN_PARAGRAPH.CENTER)
-        _write(cells[3], qty(line.quantity), size=9, align=WD_ALIGN_PARAGRAPH.CENTER)
-        _write(cells[4], money(line.sale_price), size=9, align=WD_ALIGN_PARAGRAPH.RIGHT)
-        _write(cells[5], money(line.amount), size=9, align=WD_ALIGN_PARAGRAPH.RIGHT)
+            _write(cells[1], specs, color=GREY, new_par=True)
+        _write(cells[2], line.get_unit_display() or line.unit, align=WD_ALIGN_PARAGRAPH.CENTER)
+        _write(cells[3], qty(line.quantity), align=WD_ALIGN_PARAGRAPH.CENTER)
+        _write(cells[4], money(line.sale_price), align=WD_ALIGN_PARAGRAPH.RIGHT)
+        _write(cells[5], money(line.amount), align=WD_ALIGN_PARAGRAPH.RIGHT)
     total = sum((ln.amount for ln in lines), Decimal("0"))
     row = table.add_row().cells
     merged = row[0].merge(row[4])
-    _write(merged, f"Итого: {title.lower()}", bold=True, size=9, align=WD_ALIGN_PARAGRAPH.RIGHT)
-    _write(row[5], money(total), bold=True, size=9, align=WD_ALIGN_PARAGRAPH.RIGHT)
+    _write(merged, f"Итого: {title.lower()}", bold=True, align=WD_ALIGN_PARAGRAPH.RIGHT)
+    _write(row[5], money(total), bold=True, align=WD_ALIGN_PARAGRAPH.RIGHT)
     _set_widths(table)
 
 
@@ -133,8 +135,8 @@ def _totals(doc, rows):
     for label, value, bold in rows:
         cells = table.add_row().cells
         cells[0].width, cells[1].width = Cm(7), Cm(3.5)
-        _write(cells[0], label, bold=bold, size=10, align=WD_ALIGN_PARAGRAPH.RIGHT)
-        _write(cells[1], f"{money(value)} сом", bold=bold, size=10, align=WD_ALIGN_PARAGRAPH.RIGHT)
+        _write(cells[0], label, bold=bold, align=WD_ALIGN_PARAGRAPH.RIGHT)
+        _write(cells[1], f"{money(value)} сом", bold=bold, align=WD_ALIGN_PARAGRAPH.RIGHT)
 
 
 def build_kp(estimates) -> bytes:
@@ -153,20 +155,21 @@ def build_kp(estimates) -> bytes:
     style = doc.styles["Normal"]
     style.font.name = FONT
     style.element.rPr.rFonts.set(qn("w:eastAsia"), FONT)
-    style.font.size = Pt(10)
+    style.font.size = Pt(TEXT_SIZE)
+    style.element.rPr.rFonts.set(qn("w:cs"), FONT)
 
     _header(doc, company)
 
     numbers = ", ".join(e.number for e in estimates)
     title = doc.add_paragraph()
     title.paragraph_format.space_before = Pt(14)
-    _write(title, "КОММЕРЧЕСКОЕ ПРЕДЛОЖЕНИЕ", bold=True, size=14, align=WD_ALIGN_PARAGRAPH.CENTER)
+    _write(title, "КОММЕРЧЕСКОЕ ПРЕДЛОЖЕНИЕ", bold=True, size=TITLE_SIZE, align=WD_ALIGN_PARAGRAPH.CENTER)
     sub = doc.add_paragraph()
-    _write(sub, f"№ {numbers} от {max(e.date for e in estimates):%d.%m.%Y}", size=10,
+    _write(sub, f"№ {numbers} от {max(e.date for e in estimates):%d.%m.%Y}",
            align=WD_ALIGN_PARAGRAPH.CENTER)
     what = systems_title(estimates)
     if what:
-        _write(doc.add_paragraph(), f"на монтаж: {what}", size=11, color=RED, align=WD_ALIGN_PARAGRAPH.CENTER)
+        _write(doc.add_paragraph(), f"на монтаж: {what}", align=WD_ALIGN_PARAGRAPH.CENTER)
 
     info = doc.add_paragraph()
     info.paragraph_format.space_before = Pt(8)
@@ -181,7 +184,7 @@ def build_kp(estimates) -> bytes:
             head = doc.add_paragraph()
             head.paragraph_format.space_before = Pt(12)
             names = ", ".join(s.name for s in estimate.systems.all()) or f"КП {estimate.number}"
-            _write(head, names.upper(), bold=True, size=12, color=RED)
+            _write(head, names.upper(), bold=True)
         materials = [ln for ln in lines if ln.section == EstimateLine.Section.MATERIALS]
         labor = [ln for ln in lines if ln.section == EstimateLine.Section.LABOR]
         if materials:
@@ -210,13 +213,13 @@ def build_kp(estimates) -> bytes:
     if terms:
         head = doc.add_paragraph()
         head.paragraph_format.space_before = Pt(12)
-        _write(head, "Условия", bold=True, size=11)
+        _write(head, "Условия", bold=True)
         for term in terms:
-            _write(doc.add_paragraph(style="List Bullet"), term, size=10)
+            _write(doc.add_paragraph(style="List Bullet"), term)
 
     sign = doc.add_paragraph()
     sign.paragraph_format.space_before = Pt(24)
-    _write(sign, f"{company.legal_name}  ____________________  {company.signer}", size=10)
+    _write(sign, f"{company.legal_name}  ____________________  {company.signer}")
 
     buffer = BytesIO()
     doc.save(buffer)
